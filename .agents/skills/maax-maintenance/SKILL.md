@@ -882,7 +882,7 @@ levels in one formatter:
 A native Wayland session logs
 `ui/ozone/platform/wayland/gpu/wayland_surface_factory.cc: '--ozone-platform=wayland' is not compatible with Vulkan …`
 on every launch. It is Chromium's one-shot Vulkan capability probe, not a
-rendering failure: an untouched Electron 45.3.4 window on Wayland still reports
+rendering failure: an untouched Electron 45 window on Wayland still reports
 `gpu_compositing: enabled`, `opengl: enabled_on`, `webgl: enabled` and
 `vulkan: disabled_off`, and neither `--disable-features=Vulkan` nor
 `--no-zygote` removes the line. Do not "fix" it by forcing

@@ -1,6 +1,6 @@
 {
   "name": "maax-solid",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "description": "A modern desktop client for MaaAssistantArknights, built with Electron 45 and Solid 2.",
   "license": "AGPL-3.0-or-later",
@@ -25,36 +25,36 @@
     "bench:startup": "node scripts/measure-startup.mjs"
   },
   "dependencies": {
-    "koffi": "3.3.8"
+    "koffi": "3.5.0"
   },
   "devDependencies": {
     "@ark/aot": "3.0.6",
     "@solidjs/vite-plugin": "3.0.1",
-    "@solidjs/web": "2.0.1",
-    "@types/node": "26.6.6",
+    "@solidjs/web": "2.0.5",
+    "@types/node": "26.6.12",
     "@types/semver": "7.8.0",
     "@types/yauzl": "3.4.0",
-    "@vitest/browser-playwright": "5.1.1",
+    "@vitest/browser-playwright": "5.1.2",
     "arktype": "3.0.6",
-    "electron": "45.3.4",
+    "electron": "45.7.0",
     "electron-builder": "26.18.1",
     "electron-vite": "6.0.0",
-    "lucide": "1.75.0",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2007",
-    "playwright": "1.65.1",
+    "lucide": "1.89.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "playwright": "1.65.2",
     "semver": "7.8.6",
-    "solid-js": "2.0.1",
-    "tsrs": "0.25.0-ts7.1.0-beta",
-    "vite": "8.3.8",
-    "vitest": "5.1.1",
+    "solid-js": "2.0.5",
+    "tsrs": "7.1.0-rc.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
     "yauzl": "3.4.0"
   },
   "engines": {
     "node": ">=26.0.0 <27",
     "pnpm": ">=12.0.0 <13"
   },
-  "packageManager": "pnpm@12.22.0",
+  "packageManager": "pnpm@12.29.0",
   "productName": "Maax"
 }
