@@ -56,12 +56,19 @@ export class DesktopBridgeError extends Error {
   }
 }
 
+/** What a caught value contributes to a message. Declared so the AOT check reads it. */
+interface MessageCarrier {
+  readonly message: string;
+}
+
+const messageOf = (failure: MessageCarrier): string => failure.message;
+
 /** Human-readable text for a failed command, including typed bridge errors. */
 export function describeError(cause: unknown): string {
   if (cause instanceof DesktopBridgeError) {
     return `${cause.operation}: ${cause.reason}`;
   }
-  return cause instanceof Error ? cause.message : String(cause);
+  return cause instanceof Error ? messageOf(cause) : String(cause);
 }
 
 function getBridge(): MaaxBridge {

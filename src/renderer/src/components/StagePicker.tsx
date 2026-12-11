@@ -150,11 +150,11 @@ export const StagePicker: Component<StagePickerProps> = (props) => {
         >
           <Show when={groups().length > 0} fallback={<p class="stage-empty">{t(props.locale, "common.noData")}</p>}>
             <For each={groups()}>
-              {(group) => (
+              {(group: StageGroup) => (
                 <div class="stage-group">
                   <p class="stage-group-label">{group.label}</p>
                   <For each={group.entries}>
-                    {(entry) => (
+                    {(entry: StageCatalogEntry) => (
                       <button
                         type="button"
                         class={["stage-option", { "stage-option--active": entry.value === props.value }]}

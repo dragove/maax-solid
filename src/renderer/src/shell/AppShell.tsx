@@ -45,10 +45,10 @@ import { CopilotBrowser } from "../components/CopilotBrowser";
 import { WindowControls } from "../components/WindowControls";
 import { Icon } from "../components/ui/Icon";
 import { ProgressBar } from "../components/ui/ProgressBar";
-import { notify } from "../components/ui/Toaster";
+import { notify, type ToastInput } from "../components/ui/Toaster";
 import { StatusPill } from "../components/ui/StatusPill";
 import { enginePhaseKey, t } from "../i18n/i18n";
-import { formatCoreCallback, formatLogTime, type UiLogEntry } from "../log-format";
+import { formatCoreCallback, formatLogTime, type LogLine, type UiLogEntry } from "../log-format";
 import { prefersReducedMotion } from "../motion";
 import { Copilot } from "../pages/Copilot";
 import { Devices } from "../pages/Devices";
@@ -397,12 +397,17 @@ export const AppShell: Component<AppShellProps> = (props) => {
         }
         break;
       }
-      case "log":
-        appendLog({ level: event.level, message: event.message, at: event.at });
+      case "log": {
+        // Declared so the AOT check reads a plain object, not a possible Type.
+        const line: LogLine = event;
+        appendLog({ level: line.level, message: line.message, at: event.at });
         break;
-      case "toast":
-        notify({ kind: event.kind, title: event.title, message: event.message });
+      }
+      case "toast": {
+        const toast: ToastInput = event;
+        notify({ kind: toast.kind, title: toast.title, message: toast.message });
         break;
+      }
       case "download-progress": {
         // Terminal phases clear themselves; the caller cannot know which event
         // arrives last, so the bar owns its own lifetime.

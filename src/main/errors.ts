@@ -14,11 +14,18 @@ export class MaaxError extends Error {
   }
 }
 
+/** What a caught value contributes to a message. Declared so the AOT check reads it. */
+interface MessageCarrier {
+  readonly message: string;
+}
+
+const messageOf = (failure: MessageCarrier): string => failure.message;
+
 /** `cause` is untrusted at every adapter boundary, so format it without throwing. */
 const describeCause = (cause: unknown): string | undefined => {
   if (cause === undefined) return undefined;
   if (typeof cause === "string") return cause;
-  if (cause instanceof Error) return cause.message;
+  if (cause instanceof Error) return messageOf(cause);
   try {
     return JSON.stringify(cause) ?? Object.prototype.toString.call(cause);
   } catch {
@@ -30,11 +37,11 @@ export const maaxError = (message: string, cause?: unknown): MaaxError => new Ma
 
 export function describeError(error: unknown): IpcError {
   if (error instanceof MaaxError) {
-    return { tag: error._tag, message: error.message, detail: error.detail };
+    return { tag: error._tag, message: messageOf(error), detail: error.detail };
   }
 
   if (error instanceof Error) {
-    return { tag: error.name || "Error", message: error.message, detail: error.stack };
+    return { tag: error.name || "Error", message: messageOf(error), detail: error.stack };
   }
 
   return { tag: "Error", message: describeCause(error) ?? "未知错误" };

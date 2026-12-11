@@ -1,3 +1,4 @@
+import { precompile } from "@ark/aot/unplugin";
 import solid from "@solidjs/vite-plugin";
 import { playwright } from "@vitest/browser-playwright";
 import { configDefaults, defineConfig } from "vitest/config";
@@ -6,6 +7,7 @@ export default defineConfig({
   test: {
     projects: [
       {
+        plugins: [precompile.vite()],
         test: {
           name: "node",
           include: ["src/**/*.test.{ts,tsx}"],
@@ -13,7 +15,7 @@ export default defineConfig({
         },
       },
       {
-        plugins: [solid({ performanceTracks: false })],
+        plugins: [precompile.vite(), solid({ performanceTracks: false })],
         test: {
           name: "browser",
           include: ["src/**/*.browser.test.tsx"],

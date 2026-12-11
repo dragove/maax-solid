@@ -292,7 +292,7 @@ export const Overview: Component<OverviewProps> = (props) => {
           >
             <ul class="activity-list">
               <For each={lastLogs()}>
-                {(entry) => (
+                {(entry: UiLogEntry) => (
                   <li class={["activity-line", `activity-line--${entry.level}`]}>
                     <span class="activity-time">{entry.time}</span>
                     <span>{firstLine(entry.message)}</span>

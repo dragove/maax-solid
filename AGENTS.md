@@ -68,6 +68,7 @@ Maax 是一个 Electron 桌面应用，核心组合为 **Electron 45 + Solid 2.0
 ## 质量与完成
 
 - 类型检查由 Oxlint 的 `typeAware` / `typeCheck` 完成，纯类型检查用 `pnpm typecheck`（tsrs 按 project 分别 `--noEmit`）；**没有 `tsc` 脚本，仓库内不安装 `typescript`**，编辑器/工具链都不再依赖它。Oxlint 与 Oxfmt 是唯一 lint / format 工具。
+- 每个 `type(...)` 由 `@ark/aot` 预编译为独立 validator（`electron.vite.config.ts` 三个 target 与 `vitest.config.mts` 两个 project 均挂 `precompile.vite()`，`ark.json` 指向 `src/shared/ark.ts`），arktype 解析器不进入产物；validator 没有 `.and`/`.or`/`.pick`，组合要写在定义内部。`pnpm check` 末尾的 `ark:check` 会对检查器读不出的接收者（组件 props、`<For>` 项、signal accessor、`typeof XSchema.infer` 类型）报错，按提示加接口/字面量注解或 typed local，不要用 cast、`any` 或 `// @ark-runtime` 绕过。
 - 完成前运行 `pnpm check`、`pnpm test` 与 `pnpm build`。涉及运行时行为时实际启动 Electron 验证；涉及打包时运行 `pnpm package` 并启动产物。
 - 视觉或启动流程有变化时检查深色/浅色主题；`docs/` 的预览图只在整体界面明显改版时重新生成（先压缩再提交），日常小改动不要替换截图，避免仓库体积膨胀。
 - 仓库文档、skill 与 `AGENTS.md` 不写入本机绝对路径、用户名、设备地址或下载位置；使用仓库相对路径与 `app.getPath("userData")` 这类通用位置。

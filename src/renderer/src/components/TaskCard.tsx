@@ -13,7 +13,7 @@ import {
   copilotModeLabelKey,
   readCopilotBatch,
 } from "../../../shared/copilot-mode";
-import type { FieldOption, TaskField } from "../../../shared/tasks";
+import type { FieldOption, LocalizedText, TaskField } from "../../../shared/tasks";
 import { TASK_DEFINITIONS, fieldOptions } from "../../../shared/tasks";
 import { pick, t } from "../i18n/i18n";
 import { CopilotDetailBody, createCopilotDetails } from "./CopilotDetail";
@@ -152,16 +152,21 @@ const fileNameOf = (value: unknown): string => {
   return parts[parts.length - 1] ?? value;
 };
 
-const FieldControl: Component<{
-  field: TaskField;
-  params: Record<string, unknown>;
-  locale: Locale;
-  stages: ReadonlyArray<StageCatalogEntry>;
-  value: unknown;
-  onChange: (value: unknown) => void;
-  onPickFile: () => void;
-}> = (props) => {
-  const label = () => pick(props.locale, props.field.label);
+interface FieldControlProps {
+  readonly field: TaskField;
+  readonly params: Record<string, unknown>;
+  readonly locale: Locale;
+  readonly stages: ReadonlyArray<StageCatalogEntry>;
+  readonly value: unknown;
+  readonly onChange: (value: unknown) => void;
+  readonly onPickFile: () => void;
+}
+
+// The param type repeats the props interface: the AOT check reads it, not the generic.
+const FieldControl: Component<FieldControlProps> = (props: FieldControlProps) => {
+  /** Only the label is read; typing it keeps the AOT check on a plain object. */
+  const field = (): { readonly label: LocalizedText } => props.field;
+  const label = () => pick(props.locale, field().label);
   const description = () => (props.field.description ? pick(props.locale, props.field.description) : undefined);
 
   // A task field keeps its kind for the row's lifetime, so the branch is picked
@@ -233,7 +238,7 @@ const FieldControl: Component<{
             }}
           >
             <For each={options()}>
-              {(option) => (
+              {(option: FieldOption) => (
                 <option value={String(option.value)} selected={String(option.value) === String(current())}>
                   {pick(props.locale, option.label)}
                 </option>
@@ -252,7 +257,7 @@ const FieldControl: Component<{
           <span class="field-label">{label()}</span>
           <div class="chip-row">
             <For each={options()}>
-              {(option) => {
+              {(option: FieldOption) => {
                 const on = () => selected().some((value) => sameOption(value, option.value));
                 return (
                   <button

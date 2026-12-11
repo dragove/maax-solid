@@ -422,6 +422,20 @@ of eyeballing:
   module that creates a Type imports it first: `configure` only applies to
   Types created after it runs, and without the option an optional key tolerates
   a missing key but not an explicit `undefined`.
+- Every Type is precompiled: `@ark/aot`'s `precompile.vite()` runs in all
+  three electron-vite targets and in both Vitest projects, reading `ark.json`
+  (`precompile.config` → `src/shared/ark.ts`), so each `type(...)` becomes a
+  standalone validator and arktype's parser never ships. A validator has no
+  `.and`/`.or`/`.pick` at runtime, so compose inside the definition, not on a
+  Type held in a variable. `arktype` stays in `devDependencies`: the bundle
+  inlines `arktype/runtime` and the packaged app ships no `arktype` module.
+- `pnpm check` runs `ark check src` (`pnpm ark:check`). When it reports that a
+  read of `message`, `label` or `description` "may be a Type" because it cannot
+  resolve the receiver — a `Component<P>` props param, a `<For>` item, a signal
+  accessor, an interface holding function members, a `typeof XSchema.infer`
+  type — annotate what the value is: the param or accessor with an interface or
+  type literal, a typed local, or a one-line helper taking
+  `{ readonly message: string }`. Never a cast, `any` or `// @ark-runtime`.
 - Decode with the Type itself: `X(data)` returns the value or a `type.errors`
   (`.summary` is the message), `X.assert(data)` throws. An object contract that
   must reject an array or a `Record` adds `.narrow(objectOnly)` from `ark.ts`.
