@@ -715,7 +715,6 @@ export const ApplicationLive: Layer.Layer<
       hosts.delete(key);
       const affected = [...host.devices];
       host.devices.clear();
-      engine = { ...engine, phase: "crashed", message: reason };
       for (const deviceId of affected) {
         abortConnectWaiter(deviceId, reason);
         const run = runs.get(deviceId);
@@ -729,6 +728,11 @@ export const ApplicationLive: Layer.Layer<
         setDeviceState(deviceId, { status: "error", lastError: reason });
         emitDevice(deviceId);
       }
+      // `finishRun` inside the loop recomputes the engine from the hosts that
+      // are left, which reports "idle" for a crash that ended a run. The crash
+      // is the state the user has to see until something reconnects, so it is
+      // derived last.
+      engine = { ...engine, phase: "crashed", message: reason };
       bus.emit({ _tag: "engine-updated", engine });
       if (shuttingDown) return;
       bus.emit({ _tag: "toast", kind: "error", title: "MaaCore 已退出", message: reason });

@@ -21,8 +21,14 @@ export const SettingsLive: Layer.Layer<Settings, never, AppPaths | FileSystem | 
     yield* fs.makeDirectory(paths.configDir, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
 
     const bus = yield* EventBus;
-    const loaded = yield* readJson(paths.settingsFile, AppSettingsSchema, DEFAULT_SETTINGS).pipe(
-      Effect.map((value) => ({ ...DEFAULT_SETTINGS, ...value })),
+    // A file written before a setting existed must keep the settings it does
+    // carry, so the stored object is merged onto the defaults before it is
+    // validated. A file that is not a JSON object at all loads the defaults.
+    const stored = yield* readJson<unknown>(paths.settingsFile, Schema.Unknown, undefined);
+    const overrides = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? stored : {};
+    const candidate: unknown = { ...DEFAULT_SETTINGS, ...overrides };
+    const loaded = yield* Schema.decodeUnknownEffect(AppSettingsSchema)(candidate).pipe(
+      Effect.orElseSucceed(() => DEFAULT_SETTINGS),
     );
     const settingsRef = yield* Ref.make<AppSettings>(loaded);
 

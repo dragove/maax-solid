@@ -53,8 +53,17 @@ export class DesktopBridgeError extends Schema.TaggedError<DesktopBridgeError, {
   {
     operation: Schema.String,
     reason: Schema.String,
+    /**
+     * Mirrors `describeError` output. Without it the base error keeps an empty
+     * message and call sites that print `error.message` show nothing.
+     */
+    message: Schema.String,
   },
 ) {}
+
+/** One construction path so `message` never drifts from the visible text. */
+const bridgeError = (operation: string, reason: string): DesktopBridgeError =>
+  new DesktopBridgeError({ operation, reason, message: `${operation}: ${reason}` });
 
 /** Human-readable text for a failed command, including typed bridge errors. */
 export function describeError(cause: unknown): string {
@@ -139,29 +148,23 @@ export function command<C extends CommandName>(
     const bridge = yield* DesktopBridge;
     const raw = yield* Effect.tryPromise({
       try: () => bridge.invoke(name, payload),
-      catch: (cause) =>
-        new DesktopBridgeError({
-          operation: name,
-          reason: cause instanceof Error ? cause.message : String(cause),
-        }),
+      catch: (cause) => bridgeError(name, cause instanceof Error ? cause.message : String(cause)),
     });
 
     const envelope = yield* Schema.decodeUnknownEffect(IpcEnvelopeSchema)(raw).pipe(
-      Effect.mapError((cause) => new DesktopBridgeError({ operation: `${name}/envelope`, reason: cause.message })),
+      Effect.mapError((cause) => bridgeError(`${name}/envelope`, cause.message)),
     );
 
     if (!envelope.ok) {
-      return yield* new DesktopBridgeError({
-        operation: envelope.error.tag,
-        reason: envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
-      });
+      return yield* bridgeError(
+        envelope.error.tag,
+        envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
+      );
     }
 
     const value = yield* Schema.decodeUnknownEffect(
       resultSchemas[name] as unknown as Schema.ConstraintDecoder<unknown>,
-    )(envelope.value).pipe(
-      Effect.mapError((cause) => new DesktopBridgeError({ operation: `${name}/result`, reason: cause.message })),
-    );
+    )(envelope.value).pipe(Effect.mapError((cause) => bridgeError(`${name}/result`, cause.message)));
     return value as CommandResults[C];
   });
 }

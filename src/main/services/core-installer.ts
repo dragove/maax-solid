@@ -244,7 +244,7 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
         catch: (cause) => maaxError("创建临时目录失败", cause),
       });
 
-      try {
+      const install = Effect.gen(function* () {
         progress("downloading", 0, asset.size);
         yield* downloader
           .download(asset.url, archive, {
@@ -282,9 +282,13 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
         const core = yield* registry.addLocal(target, "download", true);
         progress("done", asset.size, asset.size);
         return core;
-      } finally {
-        yield* Effect.promise(() => rm(workspace, { recursive: true, force: true }).catch(() => undefined));
-      }
+      });
+      // A typed failure arrives in the generator as a value, not as an
+      // exception, so a `finally` block would never run: the staging directory
+      // has to be removed by a finalizer.
+      return yield* install.pipe(
+        Effect.ensuring(Effect.promise(() => rm(workspace, { recursive: true, force: true }).catch(() => undefined))),
+      );
     });
 
     /**
@@ -323,7 +327,7 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
           catch: (cause) => maaxError("创建修复临时目录失败", cause),
         });
 
-        try {
+        const reinstall = Effect.gen(function* () {
           progress("downloading", 0, asset.size);
           yield* downloader
             .download(asset.url, archive, {
@@ -368,9 +372,11 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
           if (!refreshed) return yield* maaxError("修复后找不到核心登记");
           progress("done", asset.size, asset.size);
           return refreshed;
-        } finally {
-          yield* Effect.promise(() => rm(workspace, { recursive: true, force: true }).catch(() => undefined));
-        }
+        });
+        // Same finalizer rule as `downloadStable`.
+        return yield* reinstall.pipe(
+          Effect.ensuring(Effect.promise(() => rm(workspace, { recursive: true, force: true }).catch(() => undefined))),
+        );
       });
 
     return { downloadStable, checkUpdate, repair };

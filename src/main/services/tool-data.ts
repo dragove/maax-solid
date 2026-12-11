@@ -119,14 +119,18 @@ export const ToolDataLive: Layer.Layer<ToolData, never, AppPaths | CoreRegistry 
         const stamp = `${recruitmentInfo.mtimeMs}:${battleInfo?.mtimeMs ?? 0}`;
         if (recruitmentCache?.root === core.root && recruitmentCache.stamp === stamp) return recruitmentCache.data;
 
-        const [recruitmentRaw, battleRaw] = yield* Effect.promise(() =>
-          Promise.all([
-            readFile(recruitmentPath, "utf8").then((text) => JSON.parse(text) as unknown),
-            battleInfo
-              ? readFile(battlePath, "utf8").then((text) => JSON.parse(text) as unknown)
-              : Promise.resolve(undefined),
-          ]),
-        ).pipe(Effect.mapError((cause) => maaxError("无法读取公开招募数据", cause)));
+        // `Effect.promise` would turn a rejected read into a defect, so the
+        // user-visible message would never be produced.
+        const [recruitmentRaw, battleRaw] = yield* Effect.tryPromise({
+          try: () =>
+            Promise.all([
+              readFile(recruitmentPath, "utf8").then((text) => JSON.parse(text) as unknown),
+              battleInfo
+                ? readFile(battlePath, "utf8").then((text) => JSON.parse(text) as unknown)
+                : Promise.resolve(undefined),
+            ]),
+          catch: (cause) => maaxError("无法读取公开招募数据", cause),
+        });
 
         const recruitmentFile = (
           typeof recruitmentRaw === "object" && recruitmentRaw !== null ? recruitmentRaw : {}
