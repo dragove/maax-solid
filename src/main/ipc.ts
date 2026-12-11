@@ -1,5 +1,7 @@
+import "../shared/ark";
+import { type } from "arktype";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import {
   AppSettingsPatchSchema,
   CopilotItemSchema,
@@ -10,64 +12,78 @@ import {
   TaskPlanSchema,
   ToolKindSchema,
 } from "../shared/schemas";
-import { COMMANDS, IPC_CHANNELS, WINDOW_ACTIONS } from "../shared/ipc";
+import { COMMANDS, IPC_CHANNELS, WINDOW_ACTIONS, type WindowAction } from "../shared/ipc";
 import { bootTrace } from "./boot-trace";
 import { EventBus } from "./events";
 import { describeError, type MaaxError } from "./errors";
 import type { AppRuntime } from "./runtime";
 import { Application, type ApplicationApi } from "./services/application";
 
-const RootInputSchema = Schema.Struct({ root: Schema.NonEmptyString });
-const DiscoverDevicesInputSchema = Schema.Struct({ adbPath: Schema.optional(Schema.String) });
-const CoreIdInputSchema = Schema.Struct({ coreId: Schema.NonEmptyString });
-const IdInputSchema = Schema.Struct({ id: Schema.NonEmptyString });
-const RunInputSchema = Schema.Struct({
-  deviceId: Schema.NonEmptyString,
-  planId: Schema.NonEmptyString,
+const RootInputSchema = type({ root: "string >= 1" });
+const DiscoverDevicesInputSchema = type({ "adbPath?": "string" });
+const CoreIdInputSchema = type({ coreId: "string >= 1" });
+const IdInputSchema = type({ id: "string >= 1" });
+const RunInputSchema = type({
+  deviceId: "string >= 1",
+  planId: "string >= 1",
 });
-const CopilotOptionsPatchSchema = Schema.Struct({
-  formation: Schema.optional(Schema.Boolean),
-  addTrust: Schema.optional(Schema.Boolean),
-  ignoreRequirements: Schema.optional(Schema.Boolean),
-  useSanityPotion: Schema.optional(Schema.Boolean),
-  supportUnitUsage: Schema.optional(Schema.Int),
-  loopTimes: Schema.optional(Schema.Int),
-  formationIndex: Schema.optional(Schema.Int),
+const CopilotOptionsPatchSchema = type({
+  "formation?": "boolean",
+  "addTrust?": "boolean",
+  "ignoreRequirements?": "boolean",
+  "useSanityPotion?": "boolean",
+  "supportUnitUsage?": "number.integer",
+  "loopTimes?": "number.integer",
+  "formationIndex?": "number.integer",
 });
-const CopilotSearchInputSchema = Schema.Struct({
-  document: Schema.optional(Schema.String),
-  operator: Schema.optional(Schema.String),
-  uploaderId: Schema.optional(Schema.String),
-  stage: Schema.optional(Schema.String),
-  orderBy: Schema.optional(Schema.Literals(["hot", "views", "upload_time"])),
-  desc: Schema.optional(Schema.Boolean),
-  page: Schema.optional(Schema.Finite),
-  limit: Schema.optional(Schema.Finite),
-  language: Schema.optional(Schema.Literals(["zh", "en"])),
+const CopilotSearchInputSchema = type({
+  "document?": "string",
+  "operator?": "string",
+  "uploaderId?": "string",
+  "stage?": "string",
+  "orderBy?": "'hot' | 'views' | 'upload_time'",
+  "desc?": "boolean",
+  "page?": "number",
+  "limit?": "number",
+  "language?": "'zh' | 'en'",
 });
-const CopilotSetSearchInputSchema = Schema.Struct({
-  keyword: Schema.optional(Schema.String),
-  creatorId: Schema.optional(Schema.String),
-  page: Schema.optional(Schema.Finite),
-  limit: Schema.optional(Schema.Finite),
+const CopilotSetSearchInputSchema = type({
+  "keyword?": "string",
+  "creatorId?": "string",
+  "page?": "number",
+  "limit?": "number",
 });
 /** One set can list up to 1000 assignments; asking for more is a bug. */
-const CopilotSetItemsInputSchema = Schema.Struct({
-  ids: Schema.Array(Schema.Finite).check(Schema.isMaxLength(1000)),
+const CopilotSetItemsInputSchema = type({
+  ids: type("number[] <= 1000").readonly(),
 });
-const RollbackInputSchema = Schema.Struct({
-  coreId: Schema.NonEmptyString,
-  backupId: Schema.NonEmptyString,
+const RollbackInputSchema = type({
+  coreId: "string >= 1",
+  backupId: "string >= 1",
 });
-const ScheduleInputSchema = Schema.Struct({ schedule: ScheduleSchema });
-const LogEntriesInputSchema = Schema.Struct({ entries: Schema.Array(LogEntrySchema) });
-const ToolInputSchema = Schema.Struct({
-  deviceId: Schema.NonEmptyString,
+const ScheduleInputSchema = type({ schedule: ScheduleSchema });
+const LogEntriesInputSchema = type({ entries: LogEntrySchema.array().readonly() });
+const ToolInputSchema = type({
+  deviceId: "string >= 1",
   kind: ToolKindSchema,
 });
-const WindowActionSchema = Schema.Literals(Object.values(WINDOW_ACTIONS));
+const PlanInputSchema = type({ plan: TaskPlanSchema });
+const CreatePlanInputSchema = type({ deviceId: "string >= 1", name: "string" });
+const DuplicatePlanInputSchema = type({ planId: "string >= 1", "name?": "string" });
+const RenamePlanInputSchema = type({ planId: "string >= 1", name: "string" });
+const DeviceIdInputSchema = type({ deviceId: "string >= 1" });
+const PlanIdInputSchema = type({ planId: "string >= 1" });
+const ResolveCopilotInputSchema = type({ input: "string" });
+const CopilotDetailInputSchema = type({ filename: "string >= 1" });
+const CopilotItemsInputSchema = type({ items: CopilotItemSchema.array().readonly() });
+const StartCopilotInputSchema = type({ deviceId: "string >= 1", "itemId?": "string >= 1" });
+const QueryInputSchema = type({ query: "string" });
+const ThemeInputSchema = type({ theme: "string" });
+const AvatarIdsInputSchema = type({ ids: type("string[]").readonly() });
+const StopRunInputSchema = type({ deviceId: "string" });
+const WindowActionSchema = type.enumerated(...Object.values(WINDOW_ACTIONS));
 
-const decode = <A>(schema: Schema.ConstraintDecoder<A>, input: unknown): A => Schema.decodeUnknownSync(schema)(input);
+const decode = <A>(schema: { assert: (data: unknown) => A }, input: unknown): A => schema.assert(input);
 
 export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => BrowserWindow | null): void {
   const run = async (effect: (app: ApplicationApi) => Effect.Effect<unknown, MaaxError>): Promise<unknown> => {
@@ -187,7 +203,7 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         return run((app) => app.screenshotDevice(id));
       }
       case COMMANDS.savePlan: {
-        const { plan } = decode(Schema.Struct({ plan: TaskPlanSchema }), payload);
+        const { plan } = decode(PlanInputSchema, payload);
         return run((app) => app.savePlan(plan));
       }
       case COMMANDS.removePlan: {
@@ -195,36 +211,27 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         return run((app) => app.removePlan(id));
       }
       case COMMANDS.createPlan: {
-        const { deviceId, name } = decode(
-          Schema.Struct({ deviceId: Schema.NonEmptyString, name: Schema.String }),
-          payload,
-        );
+        const { deviceId, name } = decode(CreatePlanInputSchema, payload);
         return run((app) => app.createPlan(deviceId, name));
       }
       case COMMANDS.duplicatePlan: {
-        const { planId, name } = decode(
-          Schema.Struct({ planId: Schema.NonEmptyString, name: Schema.optional(Schema.String) }),
-          payload,
-        );
+        const { planId, name } = decode(DuplicatePlanInputSchema, payload);
         return run((app) => app.duplicatePlan(planId, name));
       }
       case COMMANDS.renamePlan: {
-        const { planId, name } = decode(Schema.Struct({ planId: Schema.NonEmptyString, name: Schema.String }), payload);
+        const { planId, name } = decode(RenamePlanInputSchema, payload);
         return run((app) => app.renamePlan(planId, name));
       }
       case COMMANDS.importPlan: {
-        const { deviceId } = decode(Schema.Struct({ deviceId: Schema.NonEmptyString }), payload);
+        const { deviceId } = decode(DeviceIdInputSchema, payload);
         return run((app) => app.importPlan(deviceId));
       }
       case COMMANDS.exportPlan: {
-        const { planId } = decode(Schema.Struct({ planId: Schema.NonEmptyString }), payload);
+        const { planId } = decode(PlanIdInputSchema, payload);
         return run((app) => app.exportPlan(planId));
       }
       case COMMANDS.setActivePlan: {
-        const { deviceId, planId } = decode(
-          Schema.Struct({ deviceId: Schema.NonEmptyString, planId: Schema.NonEmptyString }),
-          payload,
-        );
+        const { deviceId, planId } = decode(RunInputSchema, payload);
         return run((app) => app.setActivePlan(deviceId, planId));
       }
       case COMMANDS.importCopilot:
@@ -232,11 +239,11 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
       case COMMANDS.pickVideo:
         return run((app) => app.pickVideoFile);
       case COMMANDS.resolveCopilot: {
-        const { input } = decode(Schema.Struct({ input: Schema.String }), payload);
+        const { input } = decode(ResolveCopilotInputSchema, payload);
         return run((app) => app.resolveCopilot(input));
       }
       case COMMANDS.readCopilotDetail: {
-        const { filename } = decode(Schema.Struct({ filename: Schema.NonEmptyString }), payload);
+        const { filename } = decode(CopilotDetailInputSchema, payload);
         return run((app) => app.readCopilotDetail(filename));
       }
       case COMMANDS.searchCopilot: {
@@ -252,7 +259,7 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         return run((app) => app.copilotSetItems(ids));
       }
       case COMMANDS.searchCopilotLevels: {
-        const { query } = decode(Schema.Struct({ query: Schema.String }), payload);
+        const { query } = decode(QueryInputSchema, payload);
         return run((app) => app.copilotLevels(query));
       }
       case COMMANDS.updateCopilotOptions: {
@@ -260,26 +267,23 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         return run((app) => app.updateCopilotOptions(patch));
       }
       case COMMANDS.setCopilotItems: {
-        const { items } = decode(Schema.Struct({ items: Schema.Array(CopilotItemSchema) }), payload);
+        const { items } = decode(CopilotItemsInputSchema, payload);
         return run((app) => app.setCopilotItems(items));
       }
       case COMMANDS.startCopilot: {
-        const { deviceId, itemId } = decode(
-          Schema.Struct({ deviceId: Schema.NonEmptyString, itemId: Schema.optional(Schema.NonEmptyString) }),
-          payload,
-        );
+        const { deviceId, itemId } = decode(StartCopilotInputSchema, payload);
         return run((app) => app.startCopilot(deviceId, itemId));
       }
       case COMMANDS.searchOperators: {
-        const { query } = decode(Schema.Struct({ query: Schema.String }), payload);
+        const { query } = decode(QueryInputSchema, payload);
         return run((app) => app.copilotOperators(query));
       }
       case COMMANDS.roguelikeOperators: {
-        const { theme } = decode(Schema.Struct({ theme: Schema.String }), payload);
+        const { theme } = decode(ThemeInputSchema, payload);
         return run((app) => app.roguelikeOperators(theme));
       }
       case COMMANDS.operatorAvatars: {
-        const { ids } = decode(Schema.Struct({ ids: Schema.Array(Schema.String) }), payload);
+        const { ids } = decode(AvatarIdsInputSchema, payload);
         return run((app) => app.operatorAvatars(ids));
       }
       case COMMANDS.startRun: {
@@ -287,7 +291,7 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         return run((app) => app.startRun(deviceId, planId));
       }
       case COMMANDS.stopRun: {
-        const { deviceId } = decode(Schema.Struct({ deviceId: Schema.String }), payload);
+        const { deviceId } = decode(StopRunInputSchema, payload);
         return run((app) => app.stopRun(deviceId));
       }
       case COMMANDS.runHistory:
@@ -322,7 +326,7 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
 
   // Custom title bar (non-macOS): fire-and-forget frame actions plus the
   // maximize-state push, so the restore glyph follows window-manager changes.
-  const isWindowAction = Schema.is(WindowActionSchema);
+  const isWindowAction = (action: unknown): action is WindowAction => WindowActionSchema.allows(action);
   ipcMain.on(IPC_CHANNELS.window, (_event, action: unknown) => {
     const window = getMainWindow();
     if (!window || !isWindowAction(action)) return;

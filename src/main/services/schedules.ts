@@ -1,11 +1,12 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { type } from "arktype";
+import { Context, Effect, Layer, Ref } from "effect";
 import { ScheduleSchema, type Schedule } from "../../shared/schemas";
 import { normalizeSchedule } from "../../shared/schedule";
 import { maaxError, type MaaxError } from "../errors";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { AppPaths } from "./paths";
 
-const FileSchema = Schema.Array(ScheduleSchema);
+const FileSchema = ScheduleSchema.array();
 
 export interface ScheduleStoreApi {
   readonly list: Effect.Effect<ReadonlyArray<Schedule>>;
@@ -23,11 +24,8 @@ export class ScheduleStore extends Context.Service<ScheduleStore, ScheduleStoreA
 
 const decode = (raw: unknown): ReadonlyArray<Schedule> => {
   if (raw === undefined) return [];
-  try {
-    return Schema.decodeUnknownSync(FileSchema)(raw);
-  } catch {
-    return [];
-  }
+  const parsed = FileSchema(raw);
+  return parsed instanceof type.errors ? [] : parsed;
 };
 
 export const ScheduleStoreLive: Layer.Layer<ScheduleStore, never, AppPaths> = Layer.effect(

@@ -748,7 +748,7 @@ export const ApplicationLive: Layer.Layer<
         const cores = yield* registry.list;
         const ready = cores.filter((core) => core.status === "ready");
         if (ready.length === 0) {
-          return yield* maaxError("还没有可用的 MaaCore，请先在设置中导入或下载核心");
+          return yield* Effect.fail(maaxError("还没有可用的 MaaCore，请先在设置中导入或下载核心"));
         }
         const active = currentSettings.activeCoreId
           ? ready.find((core) => core.id === currentSettings.activeCoreId)
@@ -763,7 +763,7 @@ export const ApplicationLive: Layer.Layer<
         if (existing && existing.version !== "") return existing;
 
         if (existing) {
-          return yield* maaxError("核心正在启动，请稍候");
+          return yield* Effect.fail(maaxError("核心正在启动，请稍候"));
         }
 
         engine = { ...engine, phase: "starting", coreId: core.id, message: "正在加载 MaaCore…" };
@@ -881,13 +881,13 @@ export const ApplicationLive: Layer.Layer<
     const getConnectedDevice = (deviceId: string) =>
       Effect.gen(function* () {
         const profile = profiles.get(deviceId);
-        if (!profile) return yield* maaxError("设备不存在");
+        if (!profile) return yield* Effect.fail(maaxError("设备不存在"));
         const state = runtime.get(deviceId);
         if (!state?.sessionId || !state.hostKey) {
-          return yield* maaxError("设备未连接");
+          return yield* Effect.fail(maaxError("设备未连接"));
         }
         const host = hosts.get(state.hostKey);
-        if (!host) return yield* maaxError("MaaCore 会话已失效，请重新连接");
+        if (!host) return yield* Effect.fail(maaxError("MaaCore 会话已失效，请重新连接"));
         return { profile, state, host };
       });
 
@@ -901,7 +901,7 @@ export const ApplicationLive: Layer.Layer<
       let generation: number | undefined;
       const attempt = Effect.gen(function* () {
         const profile = profiles.get(deviceId);
-        if (!profile) return yield* maaxError("设备不存在");
+        if (!profile) return yield* Effect.fail(maaxError("设备不存在"));
         // A manual connect wins over pending retries; a retry keeps its counter.
         if (!options?.retry) cancelReconnect(deviceId);
         const current = runtime.get(deviceId);
@@ -926,7 +926,7 @@ export const ApplicationLive: Layer.Layer<
           try: () => probeAdbConnection({ adbPath, address: profile.address }),
           catch: (cause) => maaxError("无法执行 ADB，请检查 ADB 路径", cause),
         });
-        if (!probe.ok) return yield* maaxError("无法连接设备", probe.message);
+        if (!probe.ok) return yield* Effect.fail(maaxError("无法连接设备", probe.message));
         const server = serverForClient(profile.clientType);
         const host = yield* ensureHost(core, server);
         const sessionId = yield* ensureSession(profile, host);
@@ -949,14 +949,14 @@ export const ApplicationLive: Layer.Layer<
           },
         });
         if (!connectResult || connectResult.callId <= 0) {
-          return yield* maaxError("连接请求被 MaaCore 拒绝");
+          return yield* Effect.fail(maaxError("连接请求被 MaaCore 拒绝"));
         }
         const result = yield* Effect.tryPromise({
           try: () => waiter,
           catch: (cause) => maaxError("连接失败", cause),
         });
         if (!result.ok) {
-          return yield* maaxError("连接失败", result.message || "ADB 连接失败");
+          return yield* Effect.fail(maaxError("连接失败", result.message || "ADB 连接失败"));
         }
         const nextProfile = yield* workspace.markConnected(deviceId);
         profiles.set(deviceId, nextProfile);
@@ -970,7 +970,7 @@ export const ApplicationLive: Layer.Layer<
         engine = computeEngine();
         bus.emit({ _tag: "engine-updated", engine });
         const view = viewFor(deviceId);
-        if (!view) return yield* maaxError("设备状态丢失");
+        if (!view) return yield* Effect.fail(maaxError("设备状态丢失"));
         return view;
       });
 
@@ -1022,7 +1022,7 @@ export const ApplicationLive: Layer.Layer<
         detachDevice(deviceId);
         emitEngine();
         const view = viewFor(deviceId);
-        if (!view) return yield* maaxError("设备不存在");
+        if (!view) return yield* Effect.fail(maaxError("设备不存在"));
         return view;
       });
 
@@ -1048,10 +1048,10 @@ export const ApplicationLive: Layer.Layer<
     const stopRunInternal = (deviceId: string): Effect.Effect<RunSnapshot, MaaxError> =>
       Effect.gen(function* () {
         const run = runs.get(deviceId);
-        if (!run) return yield* maaxError("当前没有运行中的任务");
+        if (!run) return yield* Effect.fail(maaxError("当前没有运行中的任务"));
         const { host } = yield* getConnectedDevice(deviceId);
         if (run.hostKey !== host.key) {
-          return yield* maaxError("运行中的核心已经切换，请重新连接");
+          return yield* Effect.fail(maaxError("运行中的核心已经切换，请重新连接"));
         }
         yield* Effect.tryPromise({
           try: () =>
@@ -1159,7 +1159,7 @@ export const ApplicationLive: Layer.Layer<
             ? Boolean((started as { ok: unknown }).ok)
             : true;
         if (!ok) {
-          return yield* maaxError("MaaCore 拒绝启动任务");
+          return yield* Effect.fail(maaxError("MaaCore 拒绝启动任务"));
         }
         run.snapshot = { ...run.snapshot, status: "running" };
         setDeviceState(deviceId, { status: "running" });
@@ -1184,7 +1184,7 @@ export const ApplicationLive: Layer.Layer<
       Effect.gen(function* () {
         const existing = runs.get(deviceId);
         if (existing && (existing.snapshot.status === "running" || existing.snapshot.status === "preparing")) {
-          return yield* maaxError("这个设备已经在运行任务");
+          return yield* Effect.fail(maaxError("这个设备已经在运行任务"));
         }
       });
 
@@ -1196,14 +1196,14 @@ export const ApplicationLive: Layer.Layer<
       Effect.gen(function* () {
         yield* ensureDeviceIdle(deviceId);
         const plan = yield* workspace.getPlan(planId);
-        if (!plan || plan.deviceId !== deviceId) return yield* maaxError("任务计划不存在");
+        if (!plan || plan.deviceId !== deviceId) return yield* Effect.fail(maaxError("任务计划不存在"));
         const tasks = plan.tasks.filter((task) => task.enabled);
-        if (tasks.length === 0) return yield* maaxError("没有启用的任务，请至少启用一个");
+        if (tasks.length === 0) return yield* Effect.fail(maaxError("没有启用的任务，请至少启用一个"));
         for (const task of tasks) {
           const missing = firstMissingField(task);
           if (missing) {
             const label = task.name || task.type;
-            return yield* maaxError(`任务「${label}」缺少必备设置`, missing.zh);
+            return yield* Effect.fail(maaxError(`任务「${label}」缺少必备设置`, missing.zh));
           }
         }
         return yield* launchTasks(deviceId, tasks, planId);
@@ -1217,7 +1217,7 @@ export const ApplicationLive: Layer.Layer<
       Effect.gen(function* () {
         yield* ensureDeviceIdle(deviceId);
         const setup = yield* copilotSetup.get;
-        if (setup.items.length === 0) return yield* maaxError("请先添加作业");
+        if (setup.items.length === 0) return yield* Effect.fail(maaxError("请先添加作业"));
 
         // An item override is a one-off: keep the saved batch untouched and run
         // just that file in single-file mode. It is also allowed out of a mixed
@@ -1226,9 +1226,9 @@ export const ApplicationLive: Layer.Layer<
         let manual = false;
         if (itemId !== undefined) {
           const target = setup.items.find((item) => item.id === itemId);
-          if (!target) return yield* maaxError("这份作业已不在列表中", "请刷新列表后重试");
+          if (!target) return yield* Effect.fail(maaxError("这份作业已不在列表中", "请刷新列表后重试"));
           if ((target.kind ?? "normal") !== "normal") {
-            return yield* maaxError("单作业模式只支持普通关卡作业", "保全派驻和悖论模拟请使用各自的入口");
+            return yield* Effect.fail(maaxError("单作业模式只支持普通关卡作业", "保全派驻和悖论模拟请使用各自的入口"));
           }
           // An explicit single run ignores the difficulty checkboxes; it is the
           // one way to re-run a retired assignment without checking it first.
@@ -1237,13 +1237,15 @@ export const ApplicationLive: Layer.Layer<
         } else {
           const checkedItems = setup.items.filter(copilotItemActive);
           if (checkedItems.length === 0) {
-            return yield* maaxError("没有选中的作业", "在作业列表里勾选普通或突袭难度后再开始");
+            return yield* Effect.fail(maaxError("没有选中的作业", "在作业列表里勾选普通或突袭难度后再开始"));
           }
           const kinds = new Set(checkedItems.map((item) => item.kind ?? "normal"));
           if (kinds.size > 1) {
-            return yield* maaxError(
-              "同一批作业不能混合普通关卡、保全派驻和悖论模拟",
-              "它们从不同的游戏界面开始，请清空列表后分别运行",
+            return yield* Effect.fail(
+              maaxError(
+                "同一批作业不能混合普通关卡、保全派驻和悖论模拟",
+                "它们从不同的游戏界面开始，请清空列表后分别运行",
+              ),
             );
           }
           runSetup = { items: checkedItems.map(normalizeCopilotItem), options: setup.options };
@@ -1276,10 +1278,11 @@ export const ApplicationLive: Layer.Layer<
 
         const kind = runSetup.items[0]?.kind ?? "normal";
         const tasks = createCopilotRunTasks(runSetup, undefined, manual);
-        if (tasks.length === 0) return yield* maaxError("没有可运行的作业");
+        if (tasks.length === 0) return yield* Effect.fail(maaxError("没有可运行的作业"));
         for (const task of tasks) {
           const missing = firstMissingField(task);
-          if (missing) return yield* maaxError(`任务「${task.name || task.type}」缺少必备设置`, missing.zh);
+          if (missing)
+            return yield* Effect.fail(maaxError(`任务「${task.name || task.type}」缺少必备设置`, missing.zh));
         }
         return yield* launchTasks(deviceId, tasks, undefined, { items: runSetup.items, kind });
       });
@@ -1287,11 +1290,11 @@ export const ApplicationLive: Layer.Layer<
     const stopRun = (deviceId: string) =>
       Effect.gen(function* () {
         const run = runs.get(deviceId);
-        if (!run) return yield* maaxError("当前没有运行中的任务");
+        if (!run) return yield* Effect.fail(maaxError("当前没有运行中的任务"));
         return yield* stopRunInternal(deviceId);
       });
 
-    const bootstrap = Effect.gen(function* () {
+    const bootstrap: Effect.Effect<Bootstrap> = Effect.gen(function* () {
       settingsCache = yield* settings.get;
       const deviceList = yield* workspace.getDevices;
       profiles = new Map(deviceList.map((device) => [device.id, device]));
@@ -1338,7 +1341,7 @@ export const ApplicationLive: Layer.Layer<
         // owns the active core until it ends.
         const activeId = current.activeCoreId ?? before.find((core) => core.status === "ready")?.id ?? null;
         if (activeId === id && runActive()) {
-          return yield* maaxError("任务运行中不能移除当前内核");
+          return yield* Effect.fail(maaxError("任务运行中不能移除当前内核"));
         }
         const cores = yield* registry.remove(id);
         if (current.activeCoreId === id) {
@@ -1367,8 +1370,8 @@ export const ApplicationLive: Layer.Layer<
     const coreForUpdate = (coreId: string): Effect.Effect<CoreInfo, MaaxError> =>
       Effect.gen(function* () {
         const core = yield* registry.get(coreId);
-        if (!core) return yield* maaxError("核心不存在");
-        if (core.status !== "ready") return yield* maaxError("这个核心尚未就绪，无法处理资源");
+        if (!core) return yield* Effect.fail(maaxError("核心不存在"));
+        if (core.status !== "ready") return yield* Effect.fail(maaxError("这个核心尚未就绪，无法处理资源"));
         return core;
       });
 
@@ -1380,7 +1383,7 @@ export const ApplicationLive: Layer.Layer<
     const ensureCoreIdle = (coreId: string): Effect.Effect<void, MaaxError> =>
       Effect.gen(function* () {
         const inUse = [...runtime.values()].some((state) => state.hostKey?.startsWith(`${coreId}::`) ?? false);
-        if (inUse) return yield* maaxError("请先断开连接到这个核心的设备，再更新资源");
+        if (inUse) return yield* Effect.fail(maaxError("请先断开连接到这个核心的设备，再更新资源"));
       });
 
     /**
@@ -1493,10 +1496,10 @@ export const ApplicationLive: Layer.Layer<
 
     const setActiveCore = (id: string) =>
       Effect.gen(function* () {
-        if (runActive()) return yield* maaxError("任务运行中不能切换内核");
+        if (runActive()) return yield* Effect.fail(maaxError("任务运行中不能切换内核"));
         const cores = yield* registry.list;
         if (!cores.some((core) => core.id === id && core.status === "ready")) {
-          return yield* maaxError("核心不可用");
+          return yield* Effect.fail(maaxError("核心不可用"));
         }
         const next = yield* settings.update({ activeCoreId: id });
         bus.emit({ _tag: "cores-updated", cores });
@@ -1514,7 +1517,7 @@ export const ApplicationLive: Layer.Layer<
         runtime.set(device.id, { status: "offline" });
         emitDevice(device.id);
         const view = viewFor(device.id);
-        if (!view) return yield* maaxError("创建设备失败");
+        if (!view) return yield* Effect.fail(maaxError("创建设备失败"));
         return view;
       });
 
@@ -1524,7 +1527,7 @@ export const ApplicationLive: Layer.Layer<
         profiles.set(id, profile);
         emitDevice(id);
         const view = viewFor(id);
-        if (!view) return yield* maaxError("设备不存在");
+        if (!view) return yield* Effect.fail(maaxError("设备不存在"));
         return view;
       });
 
@@ -1597,7 +1600,7 @@ export const ApplicationLive: Layer.Layer<
         profiles.set(deviceId, profile);
         emitDevice(deviceId);
         const view = viewFor(deviceId);
-        if (!view) return yield* maaxError("设备不存在");
+        if (!view) return yield* Effect.fail(maaxError("设备不存在"));
         return view;
       });
 
@@ -1607,7 +1610,7 @@ export const ApplicationLive: Layer.Layer<
 
     const createPlan = (deviceId: string, name: string) =>
       Effect.gen(function* () {
-        if (!profiles.has(deviceId)) return yield* maaxError("设备不存在");
+        if (!profiles.has(deviceId)) return yield* Effect.fail(maaxError("设备不存在"));
         const now = Date.now();
         const plan: TaskPlan = {
           id: randomUUID(),
@@ -1627,7 +1630,7 @@ export const ApplicationLive: Layer.Layer<
     const duplicatePlan = (planId: string, name?: string) =>
       Effect.gen(function* () {
         const source = yield* workspace.getPlan(planId);
-        if (!source) return yield* maaxError("任务计划不存在");
+        if (!source) return yield* Effect.fail(maaxError("任务计划不存在"));
         const now = Date.now();
         const copy: TaskPlan = {
           id: randomUUID(),
@@ -1646,9 +1649,9 @@ export const ApplicationLive: Layer.Layer<
     const renamePlan = (planId: string, name: string) =>
       Effect.gen(function* () {
         const trimmed = name.trim();
-        if (trimmed === "") return yield* maaxError("计划名称不能为空");
+        if (trimmed === "") return yield* Effect.fail(maaxError("计划名称不能为空"));
         const plan = yield* workspace.getPlan(planId);
-        if (!plan) return yield* maaxError("任务计划不存在");
+        if (!plan) return yield* Effect.fail(maaxError("任务计划不存在"));
         const saved = yield* workspace.savePlan({ ...plan, name: trimmed });
         plans = plans.map((item) => (item.id === saved.id ? saved : item));
         emitPlans();
@@ -1657,7 +1660,7 @@ export const ApplicationLive: Layer.Layer<
 
     const importPlan = (deviceId: string) =>
       Effect.gen(function* () {
-        if (!profiles.has(deviceId)) return yield* maaxError("设备不存在");
+        if (!profiles.has(deviceId)) return yield* Effect.fail(maaxError("设备不存在"));
         const window = BrowserWindow.getFocusedWindow();
         const options = {
           title: "导入任务计划",
@@ -1695,7 +1698,7 @@ export const ApplicationLive: Layer.Layer<
     const exportPlan = (planId: string) =>
       Effect.gen(function* () {
         const plan = yield* workspace.getPlan(planId);
-        if (!plan) return yield* maaxError("任务计划不存在");
+        if (!plan) return yield* Effect.fail(maaxError("任务计划不存在"));
         const window = BrowserWindow.getFocusedWindow();
         const options = {
           title: "导出任务计划",
@@ -1772,7 +1775,7 @@ export const ApplicationLive: Layer.Layer<
         });
         return { filename: target, name };
       }
-      return yield* maaxError("同名作业文件过多，请先清理", paths.copilotDir);
+      return yield* Effect.fail(maaxError("同名作业文件过多，请先清理", paths.copilotDir));
     });
 
     /* ---------------------------------------------------------------------- */
@@ -1787,7 +1790,7 @@ export const ApplicationLive: Layer.Layer<
     const repairCore = (id: string) =>
       Effect.gen(function* () {
         const core = yield* registry.get(id);
-        if (!core) return yield* maaxError("核心不存在");
+        if (!core) return yield* Effect.fail(maaxError("核心不存在"));
         yield* ensureCoreIdle(id);
         yield* releaseCoreHosts(id);
         const repaired = yield* installer.repair(core).pipe(Effect.tapError(failCoreAction("核心修复失败")));
@@ -1800,9 +1803,9 @@ export const ApplicationLive: Layer.Layer<
     const moveCore = (id: string) =>
       Effect.gen(function* () {
         const core = yield* registry.get(id);
-        if (!core) return yield* maaxError("核心不存在");
+        if (!core) return yield* Effect.fail(maaxError("核心不存在"));
         if (!core.managed) {
-          return yield* maaxError("只能移动由 MaaX 下载安装的核心", "导入的核心请重新选择目录");
+          return yield* Effect.fail(maaxError("只能移动由 MaaX 下载安装的核心", "导入的核心请重新选择目录"));
         }
         yield* ensureCoreIdle(id);
         yield* releaseCoreHosts(id);
@@ -1828,7 +1831,7 @@ export const ApplicationLive: Layer.Layer<
             () => false,
           ),
         );
-        if (exists) return yield* maaxError("目标目录已经存在", target);
+        if (exists) return yield* Effect.fail(maaxError("目标目录已经存在", target));
 
         const move = (from: string, to: string): Promise<void> =>
           rename(from, to).catch(async (error: NodeJS.ErrnoException) => {
@@ -1870,12 +1873,12 @@ export const ApplicationLive: Layer.Layer<
 
     const saveSchedule = (schedule: Schedule) =>
       Effect.gen(function* () {
-        if (!profiles.has(schedule.deviceId)) return yield* maaxError("设备不存在");
+        if (!profiles.has(schedule.deviceId)) return yield* Effect.fail(maaxError("设备不存在"));
         if (
           schedule.planId !== undefined &&
           !plans.some((plan) => plan.id === schedule.planId && plan.deviceId === schedule.deviceId)
         ) {
-          return yield* maaxError("任务计划不存在");
+          return yield* Effect.fail(maaxError("任务计划不存在"));
         }
         const next = yield* schedules.save(schedule);
         bus.emit({ _tag: "schedules-updated", schedules: [...next] });

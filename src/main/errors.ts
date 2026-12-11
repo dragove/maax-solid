@@ -1,10 +1,18 @@
-import { Schema } from "effect";
 import type { IpcError } from "../shared/schemas";
 
-export class MaaxError extends Schema.TaggedError<MaaxError, { readonly brand: unique symbol }>()("MaaxError", {
-  message: Schema.String,
-  detail: Schema.optional(Schema.String),
-}) {}
+/**
+ * A typed application failure. `describeError` is the only reader: it turns one
+ * into the `{ tag, message, detail }` the IPC envelope carries.
+ */
+export class MaaxError extends Error {
+  readonly _tag = "MaaxError";
+  readonly detail: string | undefined;
+
+  constructor(message: string, detail?: string) {
+    super(message);
+    this.detail = detail;
+  }
+}
 
 /** `cause` is untrusted at every adapter boundary, so format it without throwing. */
 const describeCause = (cause: unknown): string | undefined => {
@@ -18,8 +26,7 @@ const describeCause = (cause: unknown): string | undefined => {
   }
 };
 
-export const maaxError = (message: string, cause?: unknown): MaaxError =>
-  new MaaxError({ message, detail: describeCause(cause) });
+export const maaxError = (message: string, cause?: unknown): MaaxError => new MaaxError(message, describeCause(cause));
 
 export function describeError(error: unknown): IpcError {
   if (error instanceof MaaxError) {

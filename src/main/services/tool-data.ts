@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { type } from "arktype";
+import { Context, Effect, Layer, Ref } from "effect";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -48,11 +49,8 @@ export class ToolData extends Context.Service<ToolData, ToolDataApi>()("maax/Too
 
 const decodeState = (raw: unknown): ToolsState => {
   if (raw === undefined) return {};
-  try {
-    return Schema.decodeUnknownSync(ToolsStateSchema)(raw);
-  } catch {
-    return {};
-  }
+  const parsed = ToolsStateSchema(raw);
+  return parsed instanceof type.errors ? {} : parsed;
 };
 
 export const ToolDataLive: Layer.Layer<ToolData, never, AppPaths | CoreRegistry | Settings> = Layer.effect(
@@ -115,7 +113,7 @@ export const ToolDataLive: Layer.Layer<ToolData, never, AppPaths | CoreRegistry 
         const [recruitmentInfo, battleInfo] = yield* Effect.promise(() =>
           Promise.all([stat(recruitmentPath).catch(() => undefined), stat(battlePath).catch(() => undefined)]),
         );
-        if (!recruitmentInfo) return yield* maaxError("当前核心缺少 recruitment.json，无法计算公开招募");
+        if (!recruitmentInfo) return yield* Effect.fail(maaxError("当前核心缺少 recruitment.json，无法计算公开招募"));
         const stamp = `${recruitmentInfo.mtimeMs}:${battleInfo?.mtimeMs ?? 0}`;
         if (recruitmentCache?.root === core.root && recruitmentCache.stamp === stamp) return recruitmentCache.data;
 

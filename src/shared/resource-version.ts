@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { objectOnly } from "./ark";
+import { type } from "arktype";
 
 /**
  * MaaResource version stamp.
@@ -10,14 +11,12 @@ import { Schema } from "effect";
  */
 export const RESOURCE_VERSION_FILE = "version.json";
 
-export const ResourceVersionSchema = Schema.Struct({
-  last_updated: Schema.String,
-  activity: Schema.optional(
-    Schema.Struct({ name: Schema.optional(Schema.String), time: Schema.optional(Schema.Finite) }),
-  ),
-  gacha: Schema.optional(Schema.Struct({ pool: Schema.optional(Schema.String), time: Schema.optional(Schema.Finite) })),
+export const ResourceVersionSchema = type({
+  last_updated: "string",
+  "activity?": type({ "name?": "string", "time?": "number" }).narrow(objectOnly),
+  "gacha?": type({ "pool?": "string", "time?": "number" }).narrow(objectOnly),
 });
-export type ResourceVersion = Schema.Schema.Type<typeof ResourceVersionSchema>;
+export type ResourceVersion = typeof ResourceVersionSchema.infer;
 
 const STAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/u;
 

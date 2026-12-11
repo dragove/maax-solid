@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { Context, Effect, Layer, Ref } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { AppPaths } from "./paths";
 import { readJson, writeJson } from "./json-store";
 import { RESOURCE_VERSION_FILE } from "../../shared/resource-version";
 
-const CoresFileSchema = Schema.Array(CoreInfoSchema);
+const CoresFileSchema = CoreInfoSchema.array();
 
 export interface CoreRegistryApi {
   readonly list: Effect.Effect<ReadonlyArray<CoreInfo>>;
@@ -110,7 +110,7 @@ export const CoreRegistryLive: Layer.Layer<CoreRegistry, never, AppPaths | FileS
     const addLocal = (root: string, source: CoreSource = "import", managed = false) =>
       Effect.gen(function* () {
         const trimmed = root.trim();
-        if (trimmed === "") return yield* maaxError("目录为空");
+        if (trimmed === "") return yield* Effect.fail(maaxError("目录为空"));
         // `resolve` handles both `/path` on Linux and `C:\path`/UNC paths on
         // Windows, including relative input typed into the import field.
         const absolute = resolve(trimmed);
@@ -119,9 +119,11 @@ export const CoreRegistryLive: Layer.Layer<CoreRegistry, never, AppPaths | FileS
 
         const info = yield* inspectCore(fs, absolute);
         if (info.status !== "ready") {
-          return yield* maaxError(
-            "这个目录不是有效的 MaaCore 安装",
-            `需要 ${coreLibraryPath(absolute)} 与 ${coreResourceConfigPath(absolute)}`,
+          return yield* Effect.fail(
+            maaxError(
+              "这个目录不是有效的 MaaCore 安装",
+              `需要 ${coreLibraryPath(absolute)} 与 ${coreResourceConfigPath(absolute)}`,
+            ),
           );
         }
         const version = versionFromRoot(absolute);
@@ -152,13 +154,15 @@ export const CoreRegistryLive: Layer.Layer<CoreRegistry, never, AppPaths | FileS
       Effect.gen(function* () {
         const current = yield* Ref.get(coreRef);
         const existing = current.find((core) => core.id === id);
-        if (!existing) return yield* maaxError("核心不存在");
+        if (!existing) return yield* Effect.fail(maaxError("核心不存在"));
         const absolute = resolve(root.trim());
         const info = yield* inspectCore(fs, absolute);
         if (info.status !== "ready") {
-          return yield* maaxError(
-            "移动后的目录不是有效的 MaaCore 安装",
-            `需要 ${coreLibraryPath(absolute)} 与 ${coreResourceConfigPath(absolute)}`,
+          return yield* Effect.fail(
+            maaxError(
+              "移动后的目录不是有效的 MaaCore 安装",
+              `需要 ${coreLibraryPath(absolute)} 与 ${coreResourceConfigPath(absolute)}`,
+            ),
           );
         }
         const nextCore: CoreInfo = {

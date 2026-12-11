@@ -59,7 +59,7 @@ export const OperatorLibraryLive: Layer.Layer<OperatorLibrary, never, Settings |
     const search = (query: string) =>
       Effect.gen(function* () {
         const root = yield* activeResourceRoot;
-        if (root === undefined) return yield* maaxError("没有可用的核心，无法读取干员数据");
+        if (root === undefined) return yield* Effect.fail(maaxError("没有可用的核心，无法读取干员数据"));
         return yield* Effect.tryPromise({
           try: () => catalogue.search(root, query),
           catch: (cause) => maaxError("无法读取干员数据", cause),

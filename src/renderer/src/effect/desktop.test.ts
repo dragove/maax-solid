@@ -379,13 +379,15 @@ describe("command", () => {
 
   it("rejects a response that is not an envelope", async () => {
     respond = async () => "not an envelope";
-    expect(await failureText(COMMANDS.addCore, { root: "/cores/x" })).toMatch(/^cores\.add\/envelope: Expected/);
+    expect(await failureText(COMMANDS.addCore, { root: "/cores/x" })).toMatch(
+      /^cores\.add\/envelope: must be an object$/,
+    );
   });
 
   it("rejects a result that fails its schema and names the command", async () => {
     respond = async () => ({ ok: true, value: { ...CORE, version: 5 } });
     expect(await failureText(COMMANDS.addCore, { root: "/cores/x" })).toMatch(
-      /cores\.add\/result: Expected string\n {2}at \["version"\]/,
+      /^cores\.add\/result: version must be a string$/,
     );
   });
 

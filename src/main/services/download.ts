@@ -75,7 +75,7 @@ export const DownloaderLive: Layer.Layer<Downloader, never, FileSystem | HttpCli
             .get(url, { headers: { "user-agent": "Maax", connection: "close" } })
             .pipe(Effect.mapError(asFailure("无法连接下载服务器")));
           if (response.status < 200 || response.status >= 300) {
-            return yield* maaxError(`HTTP ${response.status} while downloading ${label}`);
+            return yield* Effect.fail(maaxError(`HTTP ${response.status} while downloading ${label}`));
           }
 
           const declared = declaredLength(response.headers) || options.total || 0;
@@ -105,7 +105,7 @@ export const DownloaderLive: Layer.Layer<Downloader, never, FileSystem | HttpCli
           );
 
           if (declared > 0 && received < declared) {
-            return yield* maaxError(`下载不完整：收到 ${received} / ${declared} 字节`);
+            return yield* Effect.fail(maaxError(`下载不完整：收到 ${received} / ${declared} 字节`));
           }
           const total = declared || received;
           options.onProgress?.(received, total);

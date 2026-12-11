@@ -1,4 +1,6 @@
-import { Effect, Schema } from "effect";
+import "../../shared/ark";
+import { type } from "arktype";
+import { Effect } from "effect";
 import { TaskConfigSchema, type TaskPlan } from "../../shared/schemas";
 import { maaxError, type MaaxError } from "../errors";
 
@@ -9,17 +11,18 @@ import { maaxError, type MaaxError } from "../errors";
  * a file written by an older build keeps importing. Only `tasks` is required,
  * and every task is validated with the same schema the app persists.
  */
-export const PlanFileSchema = Schema.Struct({
-  version: Schema.optional(Schema.Finite),
-  name: Schema.optional(Schema.String),
-  tasks: Schema.Array(TaskConfigSchema),
+export const PlanFileSchema = type({
+  "version?": "number",
+  "name?": "string",
+  tasks: TaskConfigSchema.array().readonly(),
 });
-export type PlanFile = Schema.Schema.Type<typeof PlanFileSchema>;
+export type PlanFile = typeof PlanFileSchema.infer;
 
 export const decodePlanFile = (raw: unknown): Effect.Effect<PlanFile, MaaxError> =>
-  Schema.decodeUnknownEffect(PlanFileSchema)(raw).pipe(
-    Effect.mapError((cause) => maaxError("计划文件格式无效", cause)),
-  );
+  Effect.try({
+    try: () => PlanFileSchema.assert(raw),
+    catch: (cause) => maaxError("计划文件格式无效", cause),
+  });
 
 export const encodePlanFile = (plan: TaskPlan): PlanFile => ({
   version: 1,

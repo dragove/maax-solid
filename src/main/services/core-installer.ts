@@ -176,13 +176,13 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
     const downloadStable: Effect.Effect<CoreInfo | null, MaaxError> = Effect.gen(function* () {
       const suffix = platformSuffixFor(process.platform, process.arch);
       if (!suffix) {
-        return yield* maaxError("当前平台暂不支持一键下载 MaaCore", `${process.platform}/${process.arch}`);
+        return yield* Effect.fail(maaxError("当前平台暂不支持一键下载 MaaCore", `${process.platform}/${process.arch}`));
       }
 
       progress("metadata", 0, 0);
       const release = yield* fetchRelease;
       const asset = pickCoreAsset(release, suffix);
-      if (!asset) return yield* maaxError(`这个版本没有 ${suffix} 的压缩包`);
+      if (!asset) return yield* Effect.fail(maaxError(`这个版本没有 ${suffix} 的压缩包`));
 
       const window = BrowserWindow.getFocusedWindow();
       const sizeMegabytes = Math.ceil(asset.size / 1024 / 1024);
@@ -299,24 +299,26 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
     const repair = (core: CoreInfo): Effect.Effect<CoreInfo, MaaxError> =>
       Effect.gen(function* () {
         if (!core.managed) {
-          return yield* maaxError("只能修复由 MaaX 下载安装的核心", "导入的核心请重新选择目录");
+          return yield* Effect.fail(maaxError("只能修复由 MaaX 下载安装的核心", "导入的核心请重新选择目录"));
         }
         if (!resolve(core.root).startsWith(resolve(paths.coresDir))) {
-          return yield* maaxError("核心目录不在 MaaX 的管理范围内", core.root);
+          return yield* Effect.fail(maaxError("核心目录不在 MaaX 的管理范围内", core.root));
         }
         const suffix = platformSuffixFor(process.platform, process.arch);
-        if (!suffix) return yield* maaxError("当前平台暂不支持自动修复 MaaCore");
+        if (!suffix) return yield* Effect.fail(maaxError("当前平台暂不支持自动修复 MaaCore"));
 
         progress("metadata", 0, 0);
         const release = yield* fetchRelease;
         if (release.version !== core.version) {
-          return yield* maaxError(
-            "这个核心版本不是当前稳定版，无法自动修复",
-            `当前稳定版为 ${release.version}，请使用「下载核心」更新`,
+          return yield* Effect.fail(
+            maaxError(
+              "这个核心版本不是当前稳定版，无法自动修复",
+              `当前稳定版为 ${release.version}，请使用「下载核心」更新`,
+            ),
           );
         }
         const asset = pickCoreAsset(release, suffix);
-        if (!asset) return yield* maaxError(`这个版本没有 ${suffix} 的压缩包`);
+        if (!asset) return yield* Effect.fail(maaxError(`这个版本没有 ${suffix} 的压缩包`));
 
         yield* Effect.promise(() => clearWorkspaces(paths.cacheDir, "core-repair-"));
         const workspace = join(paths.cacheDir, `core-repair-${process.pid}-${Date.now()}`);
@@ -369,7 +371,7 @@ export const CoreInstallerLive: Layer.Layer<CoreInstaller, never, CoreInstallerE
 
           const cores = yield* registry.refresh;
           const refreshed = cores.find((item) => item.root === core.root);
-          if (!refreshed) return yield* maaxError("修复后找不到核心登记");
+          if (!refreshed) return yield* Effect.fail(maaxError("修复后找不到核心登记"));
           progress("done", asset.size, asset.size);
           return refreshed;
         });

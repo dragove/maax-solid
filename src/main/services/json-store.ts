@@ -1,11 +1,16 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { dirname } from "node:path";
 
-/** Read JSON with a schema; corrupt or missing files fall back gracefully. */
+/**
+ * Read JSON with a contract; corrupt or missing files fall back gracefully.
+ *
+ * `contract` is an ArkType Type: `assert` throws a `TraversalError` for a
+ * corrupt file, which becomes the fallback instead of an error.
+ */
 export const readJson = <A>(
   path: string,
-  schema: Schema.ConstraintDecoder<A>,
+  contract: { readonly assert: (data: unknown) => A },
   fallback: A,
 ): Effect.Effect<A, never, FileSystem> =>
   Effect.gen(function* () {
@@ -19,9 +24,7 @@ export const readJson = <A>(
     const parsed = yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined));
     if (parsed === undefined) return fallback;
 
-    // `ConstraintDecoder` decodes from `unknown`, so the input is already the
-    // schema's encoded type; decoding failures fall back instead of throwing.
-    return yield* Schema.decodeEffect(schema)(parsed).pipe(Effect.orElseSucceed(() => fallback));
+    return yield* Effect.try(() => contract.assert(parsed)).pipe(Effect.orElseSucceed(() => fallback));
   });
 
 /** Write JSON through a temporary sibling file, then rename atomically. */

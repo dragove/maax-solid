@@ -560,12 +560,12 @@ describe("command routing", () => {
 type BadPayload = [command: string, payload: unknown, message: RegExp];
 
 const BAD_PAYLOADS: BadPayload[] = [
-  [COMMANDS.addCore, { root: "" }, /at \["root"\]/],
-  [COMMANDS.addCore, {}, /Missing key\n {2}at \["root"\]/],
-  [COMMANDS.updateSettings, undefined, /Expected object/],
-  [COMMANDS.updateSettings, { theme: "sepia" }, /at \["theme"\]/],
-  [COMMANDS.startRun, { deviceId: "device-1" }, /Missing key\n {2}at \["planId"\]/],
-  [COMMANDS.copilotSetItems, { ids: Array.from({ length: 1001 }, (_, index) => index) }, /at \["ids"\]/],
+  [COMMANDS.addCore, { root: "" }, /^root must be non-empty$/],
+  [COMMANDS.addCore, {}, /^root must be a string/],
+  [COMMANDS.updateSettings, undefined, /^must be an object$/],
+  [COMMANDS.updateSettings, { theme: "sepia" }, /^theme must be "dark", "light", "system" or undefined$/],
+  [COMMANDS.startRun, { deviceId: "device-1" }, /^planId must be a string/],
+  [COMMANDS.copilotSetItems, { ids: Array.from({ length: 1001 }, (_, index) => index) }, /^ids must be at most 1000/],
 ];
 
 describe("payload validation", () => {

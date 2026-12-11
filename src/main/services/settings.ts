@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { type } from "arktype";
+import { Context, Effect, Layer, Ref } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { AppSettingsSchema, DEFAULT_SETTINGS, type AppSettings, type AppSettingsPatch } from "../../shared/schemas";
 import { EventBus } from "../events";
@@ -24,13 +25,11 @@ export const SettingsLive: Layer.Layer<Settings, never, AppPaths | FileSystem | 
     // A file written before a setting existed must keep the settings it does
     // carry, so the stored object is merged onto the defaults before it is
     // validated. A file that is not a JSON object at all loads the defaults.
-    const stored = yield* readJson<unknown>(paths.settingsFile, Schema.Unknown, undefined);
+    const stored = yield* readJson<unknown>(paths.settingsFile, type("unknown"), undefined);
     const overrides = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? stored : {};
     const candidate: unknown = { ...DEFAULT_SETTINGS, ...overrides };
-    const loaded = yield* Schema.decodeUnknownEffect(AppSettingsSchema)(candidate).pipe(
-      Effect.orElseSucceed(() => DEFAULT_SETTINGS),
-    );
-    const settingsRef = yield* Ref.make<AppSettings>(loaded);
+    const loaded = AppSettingsSchema(candidate);
+    const settingsRef = yield* Ref.make<AppSettings>(loaded instanceof type.errors ? DEFAULT_SETTINGS : loaded);
 
     const persist = (value: AppSettings) =>
       writeJson(paths.settingsFile, value).pipe(Effect.asVoid, Effect.provideService(FileSystem, fs));
@@ -40,9 +39,8 @@ export const SettingsLive: Layer.Layer<Settings, never, AppPaths | FileSystem | 
         const current = yield* Ref.get(settingsRef);
         const next: Record<string, unknown> = { ...current, ...patch };
         if (patch.activeCoreId === null) delete next.activeCoreId;
-        const decoded = yield* Schema.decodeUnknownEffect(AppSettingsSchema)(next).pipe(
-          Effect.mapError((cause) => maaxError("设置内容无效", cause)),
-        );
+        const decoded = AppSettingsSchema(next);
+        if (decoded instanceof type.errors) return yield* Effect.fail(maaxError("设置内容无效", decoded.summary));
         yield* Ref.set(settingsRef, decoded);
         yield* persist(decoded);
         bus.emit({ _tag: "settings-updated", settings: decoded });

@@ -103,3 +103,42 @@ Phase 1 baseline: 28 files, 266 tests, all green (`vitest run`, 1.4 s).
 - Docs updated in the same delivery: `README.md`, `docs/architecture.md`,
   `NOTICE`, `AGENTS.md` and the `.agents/skills/` pages that describe Effect
   (project rules #9, #27).
+
+## Status log
+
+| Phase | State | Evidence |
+| --- | --- | --- |
+| 1. Characterization tests | **done** (commit `test: cover the modules the Effect removal will touch`) | 412 new tests; suite 47 files / 678 tests green; `pnpm check`, `pnpm typecheck`, `pnpm build` green; 5 bugs fixed and covered |
+| 2. Contracts -> ArkType | in progress | arktype 3.0.6 installed as a devDependency |
+| 3. Main services | pending | |
+| 4. Application, IPC, lifecycle | pending | |
+| 5. Renderer | pending | |
+| 6. Toolchain and docs | pending | |
+
+### Bugs phase 1 found and fixed
+
+1. `settings.ts`: a `settings.json` written before a newer setting existed failed
+   the strict decode, so every setting silently fell back to its default. Now the
+   stored object is merged onto the defaults *before* validation.
+2. `tool-data.ts`: a corrupt `recruitment.json` surfaced a raw `SyntaxError`
+   (`Effect.promise` defects instead of failing), so the user never saw
+   "无法读取公开招募数据".
+3. `core-installer.ts`: staging workspaces were left behind on failure — a typed
+   `yield*` failure does not throw into the generator, so the `try {…} finally { yield* rm } `
+   never ran its finalizer. Only two such blocks existed repo-wide; the other one
+   was already written with `Effect.ensuring`.
+4. `application.ts`: when a MaaCore crash ended a run, the engine phase was
+   overwritten back to `idle` by the per-device `finishRun` loop, so the shell
+   badge showed "空闲" instead of "已中断".
+5. `effect/desktop.ts`: `DesktopBridgeError.message` was empty, so error banners
+   that print `cause.message` showed nothing.
+
+### Ownership map for phases 3-5
+
+| Group | Files |
+| --- | --- |
+| main-stores | `services/{settings,workspace,run-history,schedules,copilot-setup,tool-data,paths,json-store}.ts`, `main/events.ts` |
+| main-catalogs | `services/{core-registry,core-installer,download,resource-updater,prts-library,operator-library,stage-catalog,stage-catalog-service,log-export}.ts` |
+| main-application | `services/application.ts`, `main/ipc.ts`, `main/index.ts`, `main/runtime.ts` (deleted) |
+| renderer | `renderer/src/effect/desktop.ts`, `renderer/src/effect/solid-effect.ts` (deleted), `App.tsx`, `pages/Tools.tsx`, `shell/AppShell.tsx`, `components/{CopilotBrowser,OperPicker,CopilotDetail}.tsx` |
+| toolchain | `package.json`, `scripts/prepare.mjs`, `.oxlintrc.json`, `tsconfig*.json`, `electron.vite.config.ts`, `README.md`, `NOTICE`, `docs/architecture.md`, `AGENTS.md`, `.agents/skills/` |

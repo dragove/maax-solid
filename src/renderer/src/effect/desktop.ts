@@ -1,4 +1,6 @@
-import { Context, Effect, Layer, Schema } from "effect";
+import "../../../shared/ark";
+import { type } from "arktype";
+import { Context, Effect, Layer } from "effect";
 import type { CommandName, CommandPayloads, CommandResults, MaaxBridge } from "../../../shared/ipc";
 import { COMMANDS } from "../../../shared/ipc";
 import {
@@ -48,22 +50,23 @@ export class DesktopBridge extends Context.Service<
   }
 >()("maax/DesktopBridge") {}
 
-export class DesktopBridgeError extends Schema.TaggedError<DesktopBridgeError, { readonly brand: unique symbol }>()(
-  "DesktopBridgeError",
-  {
-    operation: Schema.String,
-    reason: Schema.String,
-    /**
-     * Mirrors `describeError` output. Without it the base error keeps an empty
-     * message and call sites that print `error.message` show nothing.
-     */
-    message: Schema.String,
-  },
-) {}
+export class DesktopBridgeError extends Error {
+  readonly _tag = "DesktopBridgeError";
+  readonly operation: string;
+  readonly reason: string;
+
+  constructor(operation: string, reason: string) {
+    // Without this the base error keeps an empty message and call sites that
+    // print `error.message` show nothing.
+    super(`${operation}: ${reason}`);
+    this.operation = operation;
+    this.reason = reason;
+  }
+}
 
 /** One construction path so `message` never drifts from the visible text. */
 const bridgeError = (operation: string, reason: string): DesktopBridgeError =>
-  new DesktopBridgeError({ operation, reason, message: `${operation}: ${reason}` });
+  new DesktopBridgeError(operation, reason);
 
 /** Human-readable text for a failed command, including typed bridge errors. */
 export function describeError(cause: unknown): string {
@@ -80,21 +83,28 @@ function getBridge(): MaaxBridge {
   return window.maax;
 }
 
-const resultSchemas = {
+/**
+ * The result contract of every command. Typing the table per command is what
+ * keeps `command()` free of casts: a mismatch between a contract and
+ * `CommandResults` is a compile error here.
+ */
+type ResultContract<C extends CommandName> = { readonly assert: (data: unknown) => CommandResults[C] };
+
+const resultSchemas: { readonly [C in CommandName]: ResultContract<C> } = {
   [COMMANDS.bootstrap]: BootstrapSchema,
   [COMMANDS.updateSettings]: AppSettingsSchema,
-  [COMMANDS.pickAndAddCore]: Schema.NullOr(CoreInfoSchema),
+  [COMMANDS.pickAndAddCore]: CoreInfoSchema.or("null"),
   [COMMANDS.addCore]: CoreInfoSchema,
-  [COMMANDS.setActiveCore]: Schema.Struct({
+  [COMMANDS.setActiveCore]: type({
     settings: AppSettingsSchema,
-    cores: Schema.Array(CoreInfoSchema),
+    cores: CoreInfoSchema.array(),
   }),
-  [COMMANDS.removeCore]: Schema.Array(CoreInfoSchema),
-  [COMMANDS.refreshCores]: Schema.Array(CoreInfoSchema),
-  [COMMANDS.downloadCore]: Schema.NullOr(CoreInfoSchema),
+  [COMMANDS.removeCore]: CoreInfoSchema.array(),
+  [COMMANDS.refreshCores]: CoreInfoSchema.array(),
+  [COMMANDS.downloadCore]: CoreInfoSchema.or("null"),
   [COMMANDS.checkCoreUpdate]: CoreReleaseCheckSchema,
-  [COMMANDS.repairCore]: Schema.Array(CoreInfoSchema),
-  [COMMANDS.moveCore]: Schema.Array(CoreInfoSchema),
+  [COMMANDS.repairCore]: CoreInfoSchema.array(),
+  [COMMANDS.moveCore]: CoreInfoSchema.array(),
   [COMMANDS.resourceStatus]: ResourceStatusSchema,
   [COMMANDS.checkResourceUpdate]: ResourceCheckSchema,
   [COMMANDS.updateResource]: ResourceApplyResultSchema,
@@ -103,29 +113,29 @@ const resultSchemas = {
   [COMMANDS.discoverDevices]: DeviceDiscoverySchema,
   [COMMANDS.addDevice]: DeviceViewSchema,
   [COMMANDS.updateDevice]: DeviceViewSchema,
-  [COMMANDS.removeDevice]: Schema.Array(DeviceViewSchema),
+  [COMMANDS.removeDevice]: DeviceViewSchema.array(),
   [COMMANDS.connectDevice]: DeviceViewSchema,
   [COMMANDS.disconnectDevice]: DeviceViewSchema,
   [COMMANDS.screenshotDevice]: ScreenshotSchema,
   [COMMANDS.savePlan]: TaskPlanSchema,
-  [COMMANDS.removePlan]: Schema.Array(TaskPlanSchema),
+  [COMMANDS.removePlan]: TaskPlanSchema.array(),
   [COMMANDS.createPlan]: TaskPlanSchema,
   [COMMANDS.duplicatePlan]: TaskPlanSchema,
   [COMMANDS.renamePlan]: TaskPlanSchema,
-  [COMMANDS.importPlan]: Schema.NullOr(TaskPlanSchema),
-  [COMMANDS.exportPlan]: Schema.NullOr(Schema.String),
+  [COMMANDS.importPlan]: TaskPlanSchema.or("null"),
+  [COMMANDS.exportPlan]: type("string | null"),
   [COMMANDS.setActivePlan]: DeviceViewSchema,
-  [COMMANDS.importCopilot]: Schema.NullOr(CopilotFileSchema),
-  [COMMANDS.pickVideo]: Schema.NullOr(Schema.String),
+  [COMMANDS.importCopilot]: CopilotFileSchema.or("null"),
+  [COMMANDS.pickVideo]: type("string | null"),
   [COMMANDS.resolveCopilot]: CopilotResolveResultSchema,
-  [COMMANDS.readCopilotDetail]: Schema.NullOr(CopilotDetailSchema),
+  [COMMANDS.readCopilotDetail]: CopilotDetailSchema.or("null"),
   [COMMANDS.searchCopilot]: CopilotSearchResultSchema,
   [COMMANDS.searchCopilotSets]: CopilotSetSearchResultSchema,
-  [COMMANDS.copilotSetItems]: Schema.Array(CopilotSearchItemSchema),
-  [COMMANDS.searchCopilotLevels]: Schema.Array(CopilotLevelSchema),
-  [COMMANDS.searchOperators]: Schema.Array(OperatorEntrySchema),
-  [COMMANDS.roguelikeOperators]: Schema.Array(RoguelikeOperatorSchema),
-  [COMMANDS.operatorAvatars]: Schema.Array(OperatorAvatarSchema),
+  [COMMANDS.copilotSetItems]: CopilotSearchItemSchema.array(),
+  [COMMANDS.searchCopilotLevels]: CopilotLevelSchema.array(),
+  [COMMANDS.searchOperators]: OperatorEntrySchema.array(),
+  [COMMANDS.roguelikeOperators]: RoguelikeOperatorSchema.array(),
+  [COMMANDS.operatorAvatars]: OperatorAvatarSchema.array(),
   [COMMANDS.updateCopilotOptions]: CopilotSetupSchema,
   [COMMANDS.setCopilotItems]: CopilotSetupSchema,
   [COMMANDS.startCopilot]: RunSnapshotSchema,
@@ -133,11 +143,11 @@ const resultSchemas = {
   [COMMANDS.stopRun]: RunSnapshotSchema,
   [COMMANDS.runHistory]: RunHistorySchema,
   [COMMANDS.clearHistory]: RunHistorySchema,
-  [COMMANDS.saveSchedule]: Schema.Array(ScheduleSchema),
+  [COMMANDS.saveSchedule]: ScheduleSchema.array(),
   [COMMANDS.recruitmentData]: RecruitmentDataSchema,
   [COMMANDS.startTool]: RunSnapshotSchema,
-  [COMMANDS.exportLogs]: Schema.NullOr(Schema.String),
-  [COMMANDS.exportDiagnostics]: Schema.NullOr(Schema.String),
+  [COMMANDS.exportLogs]: type("string | null"),
+  [COMMANDS.exportDiagnostics]: type("string | null"),
 } as const;
 
 export function command<C extends CommandName>(
@@ -151,21 +161,24 @@ export function command<C extends CommandName>(
       catch: (cause) => bridgeError(name, cause instanceof Error ? cause.message : String(cause)),
     });
 
-    const envelope = yield* Schema.decodeUnknownEffect(IpcEnvelopeSchema)(raw).pipe(
-      Effect.mapError((cause) => bridgeError(`${name}/envelope`, cause.message)),
-    );
+    const envelope = IpcEnvelopeSchema(raw);
+    if (envelope instanceof type.errors) {
+      return yield* Effect.fail(bridgeError(`${name}/envelope`, envelope.summary));
+    }
 
     if (!envelope.ok) {
-      return yield* bridgeError(
-        envelope.error.tag,
-        envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
+      return yield* Effect.fail(
+        bridgeError(
+          envelope.error.tag,
+          envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
+        ),
       );
     }
 
-    const value = yield* Schema.decodeUnknownEffect(
-      resultSchemas[name] as unknown as Schema.ConstraintDecoder<unknown>,
-    )(envelope.value).pipe(Effect.mapError((cause) => bridgeError(`${name}/result`, cause.message)));
-    return value as CommandResults[C];
+    return yield* Effect.try({
+      try: () => resultSchemas[name].assert(envelope.value),
+      catch: (cause) => bridgeError(`${name}/result`, cause instanceof Error ? cause.message : String(cause)),
+    });
   });
 }
 
@@ -178,10 +191,11 @@ export const DesktopBridgeLive = Layer.succeed(DesktopBridge, {
 /** Subscribe to validated main-process events. Returns an unsubscribe function. */
 export function subscribeEvents(listener: (event: MaaxEvent) => void): () => void {
   return getBridge().subscribe((raw) => {
-    try {
-      listener(Schema.decodeUnknownSync(MaaxEventSchema)(raw));
-    } catch (error) {
-      console.error("Dropped invalid renderer event", error);
+    const event = MaaxEventSchema(raw);
+    if (event instanceof type.errors) {
+      console.error("Dropped invalid renderer event", event.summary);
+      return;
     }
+    listener(event);
   });
 }

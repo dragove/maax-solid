@@ -1,4 +1,6 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { objectOnly } from "../../shared/ark";
+import { type } from "arktype";
+import { Context, Effect, Layer, Ref } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import { randomUUID } from "node:crypto";
 import {
@@ -14,11 +16,11 @@ import { maaxError } from "../errors";
 import { AppPaths } from "./paths";
 import { readJson, writeJson } from "./json-store";
 
-const WorkspaceSchema = Schema.Struct({
-  devices: Schema.Array(DeviceProfileSchema),
-  plans: Schema.Array(TaskPlanSchema),
-});
-type WorkspaceData = Schema.Schema.Type<typeof WorkspaceSchema>;
+const WorkspaceSchema = type({
+  devices: DeviceProfileSchema.array(),
+  plans: TaskPlanSchema.array(),
+}).narrow(objectOnly);
+type WorkspaceData = typeof WorkspaceSchema.infer;
 
 const EMPTY_WORKSPACE: WorkspaceData = { devices: [], plans: [] };
 
@@ -109,7 +111,7 @@ export const WorkspaceLive: Layer.Layer<Workspace, never, AppPaths | FileSystem>
       Effect.gen(function* () {
         const current = yield* Ref.get(ref);
         const existing = current.devices.find((device) => device.id === id);
-        if (!existing) return yield* maaxError("设备不存在");
+        if (!existing) return yield* Effect.fail(maaxError("设备不存在"));
         const next: DeviceProfile = {
           ...existing,
           ...patch,
@@ -142,7 +144,7 @@ export const WorkspaceLive: Layer.Layer<Workspace, never, AppPaths | FileSystem>
     const savePlan = (plan: TaskPlan) =>
       Effect.gen(function* () {
         const exists = (yield* Ref.get(ref)).plans.some((item) => item.id === plan.id);
-        if (!exists) return yield* maaxError("任务计划不存在");
+        if (!exists) return yield* Effect.fail(maaxError("任务计划不存在"));
         const next: TaskPlan = { ...plan, updatedAt: Date.now() };
         yield* modify((workspace) => ({
           workspace: {
@@ -174,9 +176,9 @@ export const WorkspaceLive: Layer.Layer<Workspace, never, AppPaths | FileSystem>
       Effect.gen(function* () {
         const current = yield* Ref.get(ref);
         const device = current.devices.find((item) => item.id === deviceId);
-        if (!device) return yield* maaxError("设备不存在");
+        if (!device) return yield* Effect.fail(maaxError("设备不存在"));
         const plan = current.plans.find((item) => item.id === planId && item.deviceId === deviceId);
-        if (!plan) return yield* maaxError("任务计划不存在");
+        if (!plan) return yield* Effect.fail(maaxError("任务计划不存在"));
         const next = { ...device, activePlanId: planId };
         yield* modify((workspace) => ({
           workspace: {
@@ -192,7 +194,7 @@ export const WorkspaceLive: Layer.Layer<Workspace, never, AppPaths | FileSystem>
       Effect.gen(function* () {
         const current = yield* Ref.get(ref);
         const device = current.devices.find((item) => item.id === id);
-        if (!device) return yield* maaxError("设备不存在");
+        if (!device) return yield* Effect.fail(maaxError("设备不存在"));
         const next: DeviceProfile = { ...device, lastConnectedAt: Date.now() };
         yield* modify((workspace) => ({
           workspace: {
@@ -208,7 +210,7 @@ export const WorkspaceLive: Layer.Layer<Workspace, never, AppPaths | FileSystem>
       Effect.gen(function* () {
         const current = yield* Ref.get(ref);
         const device = current.devices.find((item) => item.id === deviceId);
-        if (!device) return yield* maaxError("设备不存在");
+        if (!device) return yield* Effect.fail(maaxError("设备不存在"));
         const existing = current.plans.find((plan) => plan.id === device.activePlanId);
         if (existing) return existing;
         const first = current.plans

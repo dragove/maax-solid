@@ -1,10 +1,11 @@
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { type } from "arktype";
+import { Context, Effect, Layer, Ref } from "effect";
 import { summarizeRuns } from "../../shared/history";
 import { RunHistoryEntrySchema, type RunHistory as RunHistoryData, type RunHistoryEntry } from "../../shared/schemas";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { AppPaths } from "./paths";
 
-const FileSchema = Schema.Array(RunHistoryEntrySchema);
+const FileSchema = RunHistoryEntrySchema.array();
 const KEEP = 500;
 const SHOWN = 100;
 
@@ -18,11 +19,8 @@ export class RunHistory extends Context.Service<RunHistory, RunHistoryApi>()("ma
 
 const decode = (raw: unknown): ReadonlyArray<RunHistoryEntry> => {
   if (raw === undefined) return [];
-  try {
-    return Schema.decodeUnknownSync(FileSchema)(raw);
-  } catch {
-    return [];
-  }
+  const parsed = FileSchema(raw);
+  return parsed instanceof type.errors ? [] : parsed;
 };
 
 export const RunHistoryLive: Layer.Layer<RunHistory, never, AppPaths> = Layer.effect(

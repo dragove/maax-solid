@@ -176,10 +176,12 @@ export const ResourceUpdaterLive: Layer.Layer<ResourceUpdater, never, AppPaths |
           const stagedRoot = join(extracted, ARCHIVE_ROOT, "resource");
           const stagedStamp = yield* Effect.promise(() => readStampIn(stagedRoot));
           if (stagedStamp === undefined) {
-            return yield* maaxError("资源归档缺少 resource/version.json，可能不是有效的资源包");
+            return yield* Effect.fail(maaxError("资源归档缺少 resource/version.json，可能不是有效的资源包"));
           }
           if (!isNewerResourceStamp(stagedStamp, remote) && stagedStamp !== remote) {
-            return yield* maaxError("归档内的资源版本比检查结果旧，请稍后重试", `${stagedStamp} < ${remote}`);
+            return yield* Effect.fail(
+              maaxError("归档内的资源版本比检查结果旧，请稍后重试", `${stagedStamp} < ${remote}`),
+            );
           }
 
           onProgress("installing", 0, 0);
@@ -217,10 +219,10 @@ export const ResourceUpdaterLive: Layer.Layer<ResourceUpdater, never, AppPaths |
       onProgress: ResourceProgress,
     ): Effect.Effect<ResourceApplyResult, MaaxError> =>
       Effect.gen(function* () {
-        if (!BACKUP_ID_PATTERN.test(backupId)) return yield* maaxError("资源备份标识无效");
+        if (!BACKUP_ID_PATTERN.test(backupId)) return yield* Effect.fail(maaxError("资源备份标识无效"));
         const backupDirectory = join(backupsDirFor(core.id), backupId);
         if (!resolve(backupDirectory).startsWith(resolve(backupsDirFor(core.id)))) {
-          return yield* maaxError("资源备份路径无效");
+          return yield* Effect.fail(maaxError("资源备份路径无效"));
         }
         onProgress("installing", 0, 0);
         const result = yield* Effect.tryPromise({
