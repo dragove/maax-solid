@@ -20,7 +20,7 @@ const buildMetadata = {
   vite: versionOf(manifest.devDependencies?.vite),
   electron: versionOf(manifest.devDependencies?.electron),
   solid: versionOf(manifest.dependencies?.["solid-js"] ?? manifest.devDependencies?.["solid-js"]),
-  effect: versionOf(manifest.devDependencies?.effect),
+  arktype: versionOf(manifest.devDependencies?.arktype),
   tsrs: versionOf(manifest.devDependencies?.tsrs),
 };
 

@@ -1,8 +1,7 @@
 import { objectOnly } from "../../shared/ark";
 import { type } from "arktype";
-import { Effect } from "effect";
 import type { StageCatalogEntry } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
+import { maaxError } from "../errors";
 
 export const STAGE_ACTIVITY_URL = "https://api.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json";
 
@@ -85,11 +84,13 @@ export const permanentStageEntries = (locale: string): ReadonlyArray<StageCatalo
 /** Bilibili runs the official client, so it shares the official activity list. */
 export const clientKeyFor = (clientType: string): string => (clientType === "Bilibili" ? "Official" : clientType);
 
-export const decodeStageActivity = (raw: unknown): Effect.Effect<StageActivityData, MaaxError> =>
-  Effect.try({
-    try: () => StageActivityResponseSchema.assert(raw),
-    catch: (cause) => maaxError("活动关卡数据格式无效", cause),
-  });
+export const decodeStageActivity = (raw: unknown): StageActivityData => {
+  try {
+    return StageActivityResponseSchema.assert(raw);
+  } catch (cause) {
+    throw maaxError("活动关卡数据格式无效", cause);
+  }
+};
 
 export interface StageActivityResult {
   readonly entries: ReadonlyArray<StageCatalogEntry>;

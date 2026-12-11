@@ -176,3 +176,217 @@ a deliberate phase.
 - **The copilot auto-retire on completion** (`applyCopilotOutcome` →
   `patchItems`): the callback path is covered, the persisted unchecking is not;
   it needs a 20003 `CopilotListLoadTaskFileSuccess` sequence.
+
+
+---
+
+# Phase 4a — the application service is plain TypeScript (current shape)
+
+Status: `src/main/services/application.ts` and `src/main/services/plan-file.ts` are
+plain TypeScript; no `effect` import remains in them or in their tests. The tree
+does not compile end-to-end until phase 4b rewires `ipc.ts` / `index.ts` and
+deletes `runtime.ts` (their imports of `Application` / `ApplicationLive` are gone
+on purpose).
+
+## Exports
+
+| File | Export | Shape |
+| --- | --- | --- |
+| `services/application.ts` | `createApplication(deps)` | **async** → `Promise<ApplicationApi>`. Nothing is awaited before the API is returned: construction only mirrors settings/devices/plans and starts the scheduler timers. |
+| | `ApplicationDeps` | the 14 services it drives |
+| | `ApplicationApi` | the same 56 member names, now methods |
+| `services/plan-file.ts` | `decodePlanFile(raw)` | **async** → `Promise<PlanFile>`, rejects with `maaxError("计划文件格式无效")` |
+
+Removed exports (phase 4b must not import them): `Application` (the
+`Context.Service` tag) and `ApplicationLive`.
+
+`application.ts` still imports `electron` (`app`, `BrowserWindow`, `dialog`,
+`Notification`) — it *is* the Electron edge — and builds the `LogExportDialogs`
+adapter `log-export` needs.
+
+## The deps object
+
+```ts
+export interface ApplicationDeps {
+  readonly paths: AppPathInfo;
+  readonly bus: EventBus;
+  readonly settings: SettingsApi;
+  readonly registry: CoreRegistryApi;
+  readonly installer: CoreInstallerApi;
+  readonly workspace: WorkspaceApi;
+  readonly history: RunHistoryApi;
+  readonly schedules: ScheduleStoreApi;
+  readonly copilotSetup: CopilotSetupApi;
+  readonly toolData: ToolDataApi;
+  readonly resourceUpdater: ResourceUpdaterApi;
+  readonly prts: PrtsLibraryApi;
+  readonly operators: OperatorLibraryApi;
+  readonly stages: StageCatalogApi;
+}
+```
+
+Exactly the old `ApplicationLive` requirement list, so nothing new has to be
+threaded through. `downloader`, `host` (installer) and `images` (operator library)
+are **not** part of it: `application.ts` never calls them, and the composition
+root passes them to `createCoreInstaller` / `createOperatorLibrary` where they
+belong. The `log-export` pickers (`LogExportDialogs`) are not a dep either — the
+application layer builds them from `dialog`, next to the four other dialog call
+sites, so the focused-window rule lives in one file.
+
+## Sync vs async API (56 members, unchanged names)
+
+Synchronous — in-memory reads that cannot fail:
+`bootstrap()`, `getDevices()`, `getPlans()`, `runHistory()`, `operatorAvatars(ids)`.
+
+Everything else returns a `Promise` and rejects with a `MaaxError`:
+`updateSettings, addCore, removeCore, refreshCores, downloadCore, checkCoreUpdate,
+repairCore, moveCore, setActiveCore, discoverDevices, addDevice, updateDevice,
+removeDevice, connectDevice, disconnectDevice, screenshotDevice, stageCatalog,
+savePlan, removePlan, createPlan, duplicatePlan, renamePlan, importPlan, exportPlan,
+setActivePlan, importCopilotFile, pickVideoFile, resolveCopilot, readCopilotDetail,
+searchCopilot, copilotSetSearch, copilotSetItems, copilotLevels, copilotOperators,
+roguelikeOperators, updateCopilotOptions, setCopilotItems, startCopilot, startRun,
+stopRun, clearHistory, saveSchedule, recruitmentData, startTool, exportLogs,
+exportDiagnostics, resourceStatus, checkResourceUpdate, updateResource,
+rollbackResource, shutdown`.
+
+`bootstrap` was an `Effect` although it only reads the stores; an async IPC handler
+can simply `return app.bootstrap()`.
+
+## Conversion
+
+53 `Effect.gen` blocks and 215 `yield*` are gone (`grep` now reports 0 of each,
+and no `Effect.` at all in the file). The mechanical pieces:
+
+- `yield* Effect.fail(maaxError(m))` → `throw maaxError(m)` (48 sites; the
+  `Effect.fail` wrapper `contracts.md` added in phase 2 went with the generator).
+- `Effect.tryPromise({ try, catch: (cause) => maaxError(m, cause) })` →
+  `await toMaax(promise, m)`, one 6-line helper at module scope. Three sites keep
+  an explicit `try/catch` because their message or side effects depend on the
+  cause: `ensureHost` (deletes and kills the half-started host, broadcasts
+  `crashed`), the `connect` request (cancels the connect waiter) and one
+  `append-task` (`任务「…」参数被拒绝` from `cause.message`).
+- `Effect.tapError(f)` → `try { … } catch (e) { f(e); throw e; }` in
+  `connectDevice` (settles the badge), `launchTasks` (projects the failed run),
+  `updateResource` / `rollbackResource` (failed progress + toast) and
+  `repairCore` / `moveCore` (toast, plus the move-back for `moveCore`).
+- `Effect.sync`, `Effect.void`, `Effect.promise`, `Effect.tap` → the value or a
+  plain `await`; `Effect.ignore` → `.catch(() => undefined)`.
+- The state was already closure variables and maps; `Ref`, `Layer` and
+  `Context.Service` are simply gone.
+- `decodePlanFile` is awaited in `importPlan`; `plan-file.test.ts` lost its
+  `Effect.runPromise` wrapper (same four tests, plus one that pins the
+  `计划文件格式无效` message).
+
+Helpers added at module scope, all pure: `toMaax`, `errorText` (`message：detail`),
+`errorMessage` (message only, for the status/toast fields that never carried the
+detail), `errnoCode` (the EXDEV check in `moveCore`, no cast), `openDialog` /
+`saveDialog` (the focused-window rule, shared by the four pickers and
+`logExportDialogs`).
+
+## Fire-and-forget boundaries kept un-awaited
+
+`recordRun` → `void history.add(entry).then(emit history-updated).catch(() => undefined)`,
+`applyCopilotOutcome` → `void copilotSetup.patchItems(…)`, the `SubTaskExtraInfo`
+`toolData.apply(…)`, `prts.like(…)`, the reconnect timer's
+`connectDevice(deviceId, { retry: true })` and `checkSchedules` →
+`void runDueSchedules()`. Awaiting any of them changes the event order (or makes a
+native callback wait on the disk), so they stay `void` + `.catch`.
+
+## Behavior pinned while converting
+
+1. **`removePlan` keeps its double refresh.** `workspace.removePlan` returns the
+   sorted list, and the application then runs `refreshLocalState()` and re-emits a
+   `device-updated` per *previously known* device id — that order is what the tests
+   read.
+2. **`bootstrap` now shares `refreshLocalState`.** It used to reload settings,
+   devices and plans inline and skip `setWindowBehavior`; the shared helper also
+   mirrors them. `setWindowBehavior` only calls the shell sync when a value
+   changed, and every value it sees here was already mirrored at construction or
+   by `updateSettings`, so nothing observable changes.
+3. **A throwing `resolveAdbPath` now settles the connect badge.** It used to be
+   `Effect.promise`, i.e. a *defect*, which `Effect.tapError` cannot see: the
+   device stayed `connecting` until the 60 s waiter timed out. With plain `async`
+   the rejection lands in `connectDevice`'s `catch`, so the badge becomes `error`
+   with the raw message. Invariant 4 above now holds for every failure, not only
+   the typed ones.
+4. **`errorText` keeps the old join.** The `message：detail` text is byte-identical
+   for `MaaxError`s (all assertions in the tests); a non-`MaaxError` cause now
+   settles a badge instead of escaping as a defect and contributes
+   `error.message`.
+5. **`toMaax` reuses `describeCause`.** For an `Error` cause the `detail` is
+   identical to the old `cause.message`; for a non-Error cause `describeCause`
+   prefers `JSON.stringify` where the old code interpolated `String(cause)`. Only
+   `detail` text on paths no test reaches differs.
+6. **`getConnectedDevice` returns `{ host, sessionId }`** instead of the old
+   `{ profile, state, host }` plus `state.sessionId!`: the two call sites only
+   needed the session id, and the non-null assertions are gone.
+7. **Nothing is interrupted at shutdown.** The old `runtime.dispose()` interrupted
+   in-flight fibres; `shutdown()` only sets `shuttingDown`, clears the scheduler and
+   reconnect timers, stops every host and releases the ADB server. A connect in
+   flight at teardown rejects through its stopped host and runs
+   `settleConnectFailure` on a device nobody is rendering; the fire-and-forget
+   writes above still only `.catch`.
+
+## What phase 4b has to do
+
+1. **Delete `src/main/runtime.ts`** and build the graph in `index.ts` in this
+   order (everything is awaited except the three sync factories):
+   `createPaths(app.getPath("userData"))` → `createEventBus()` →
+   `await createSettings({ paths, bus })` → `await createCoreRegistry({ paths })` →
+   `createDownloader()` →
+   `await createCoreInstaller({ paths, registry, settings, bus, downloader, host })` →
+   `await createWorkspace` → `await createRunHistory` →
+   `await createScheduleStore` → `await createCopilotSetup` →
+   `await createToolData({ paths, registry, settings })` →
+   `await createResourceUpdater({ paths, downloader })` →
+   `createPrtsLibrary({ paths })` → `createOperatorLibrary({ settings, registry, images })` →
+   `createStageCatalogService({ settings })` →
+   `await createApplication({ …the 14 services })`.
+   `logExportDialogs` is built inside `application.ts`; the other two Electron
+   adapters (`coreInstallerHost`, `operatorImages`) are in
+   `notes/main-catalogs.md`.
+2. **`ipc.ts`**: the `run(effect)` helper and every Effect type are gone. Each
+   handler becomes `const value = await app.<method>(…)` (or a bare
+   `return app.bootstrap()`) with the same `try/catch → describeError` envelope.
+   Nothing may import the removed `Application` tag.
+3. **`index.ts`**: `Application` → `await createApplication(…)`, registered after
+   the window exists (the scheduler starts when the app object is built);
+   `runtime.dispose()` in the quit path becomes `await app.shutdown()` in the same
+   place the old dispose ran.
+4. **`ipc.test.ts`**: `makeApp()` still returns `Effect`s for every method; it must
+   return the new shapes (`async () => …` for the Promise methods, `() => …` for the
+   five sync ones) and its `EventBus` tag import becomes `createEventBus`.
+5. Nothing else imports `application.ts`; `plan-file.ts` has no other consumer.
+
+## Verification (this phase)
+
+```
+pnpm exec vitest run src/main/services/application.test.ts src/main/services/plan-file.test.ts
+  → 2 files, 40 tests green (36 application, 4 plan-file)
+pnpm exec oxlint src/main/services/application.ts src/main/services/application.test.ts \
+  src/main/services/plan-file.ts src/main/services/plan-file.test.ts
+  → no finding in those four files
+pnpm exec oxfmt --check <the same four files> → clean
+```
+
+`oxlint` (type-aware) still reports errors in `ipc.ts`, `ipc.test.ts`, `index.ts`
+and `runtime.ts`: they are phase 4b's, and the tree is expected to be red there
+until it lands. `pnpm typecheck` / `pnpm build` were not run (phase rule).
+
+Test harness after the conversion: no `ManagedRuntime`, no `Layer`, no `run()`
+helper. `beforeEach` builds the real services over one `mkdtemp` directory and
+awaits `createApplication`; `failure(promise)` is the `MaaxError`-or-throw helper
+(the same shape the phase-3 tests use); `electron`, `../core-host-client` and
+`./adb` are still mocked, `nativeImage` no longer is. Test count and expectations
+are unchanged: 36 tests.
+
+## UI-facing notes for phase 4b's shell work
+
+- `connectDevice` returns the settled `DeviceView`; every failure leaves the badge
+  in `error`/`lastError` and the promise rejects with the same text.
+- The engine phase after a core-host exit is still `crashed` (the phase-1 bug fix is
+  the assignment after the per-device loop in `handleHostExit`; do not move it).
+- History is written once per terminal run; `history-updated` is emitted from the
+  fire-and-forget write, so a renderer that awaits `startRun`/`stopRun` sees it
+  after the `run-updated` event, exactly as before.

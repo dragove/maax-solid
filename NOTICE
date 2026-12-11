@@ -44,9 +44,12 @@ SolidJS
   Copyright (C) SolidJS contributors
   License: MIT
 
-Effect
-  Copyright (C) Effect contributors
+ArkType
+  Copyright (C) 2025 ArkType
   License: MIT
+  Source: https://github.com/arktypeio/arktype
+  ArkType validates every contract that crosses the contextBridge
+  boundary between the main process and the renderer.
 
 Lucide
   Copyright (C) Lucide contributors

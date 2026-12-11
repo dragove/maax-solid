@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { objectOnly } from "../../shared/ark";
+import { type } from "arktype";
 import semver from "semver";
 
 /**
@@ -11,20 +12,18 @@ import semver from "semver";
  * touches the running core — it lands in its own directory and the registry
  * decides which version is active.
  */
-export const CoreReleaseSchema = Schema.Struct({
-  version: Schema.String,
-  details: Schema.Struct({
-    published_at: Schema.optional(Schema.String),
-    assets: Schema.Array(
-      Schema.Struct({
-        name: Schema.String,
-        size: Schema.Finite,
-        browser_download_url: Schema.String,
-      }),
-    ),
-  }),
-});
-export type CoreRelease = Schema.Schema.Type<typeof CoreReleaseSchema>;
+export const CoreReleaseSchema = type({
+  version: "string",
+  details: type({
+    "published_at?": "string",
+    assets: type({
+      name: "string",
+      size: "number",
+      browser_download_url: "string",
+    }).array(),
+  }).narrow(objectOnly),
+}).narrow(objectOnly);
+export type CoreRelease = typeof CoreReleaseSchema.infer;
 
 export interface ReleaseAsset {
   readonly name: string;

@@ -21,7 +21,7 @@
 <!-- markdownlint-restore -->
 
 Maax 是一个面向 **MaaAssistantArknights / MaaCore** 的现代桌面客户端，使用
-**Electron 45 + Solid 2.0 + Effect 4** 构建。它重新实现了已停止维护的 MaaX
+**Electron 45 + Solid 2.0** 构建。它重新实现了已停止维护的 MaaX
 的设备上下文、任务队列与核心管理体验，并把内核隔离、多版本回退和类型化错误
 作为一等设计。
 
@@ -77,13 +77,13 @@ Nox 与 BlueStacks 自带的 `adb.exe`，再回退到 `PATH`。添加设备时�
 
 ## 技术栈
 
-| 范围    | 组成                                             |
-| ------- | ------------------------------------------------ |
-| Runtime | Electron · 内置 Node.js · koffi                  |
-| UI      | Solid · `@solidjs/web` · 原生 CSS，无 UI 组件库  |
-| Effect  | effect · Effect Schema · `@effect/platform-node` |
-| Build   | Vite · electron-vite · electron-builder · pnpm   |
-| Quality | tsrs · `@effect/tsgo` · Oxlint / Oxfmt           |
+| 范围     | 组成                                            |
+| -------- | ----------------------------------------------- |
+| Runtime  | Electron · 内置 Node.js · koffi                 |
+| UI       | Solid · `@solidjs/web` · 原生 CSS，无 UI 组件库 |
+| Contract | ArkType · 运行时契约与推导类型                  |
+| Build    | Vite · electron-vite · electron-builder · pnpm  |
+| Quality  | tsrs · Oxlint / Oxfmt                           |
 
 精确版本以 `package.json` / `pnpm-lock.yaml` 为准，这里只记录技术选型。
 
@@ -105,9 +105,6 @@ MAAX_DEV_CORE=/path/to/MAA-vX.Y.Z-linux-x86_64 pnpm dev
 $env:MAAX_DEV_CORE="C:/path/to/MAA-vX.Y.Z-win-x64"; pnpm dev
 ```
 
-`prepare` 先给 Oxlint 打 Effect 规则补丁，再给 tsrs 打补丁；某个平台没有对应的
-tsrs 替换包时只跳过该集成（`--skip-missing`），`pnpm typecheck` 始终直接运行 tsrs。
-
 `pnpm dev` 打开远程调试端口 `9229`，便于在 Wayland/niri 下做本地 UI 调试；
 生产包不开启该端口。
 
@@ -115,7 +112,7 @@ tsrs 替换包时只跳过该集成（`--skip-missing`），`pnpm typecheck` 始
 | -------------------- | ------------------------------------------------------------- |
 | `pnpm dev`           | Electron + Vite HMR                                           |
 | `pnpm test`          | Vitest 单元测试与 Chromium 挂载回归测试                       |
-| `pnpm lint`          | Effect 规则、type-aware 检查与 TypeScript 诊断                |
+| `pnpm lint`          | type-aware 检查与 TypeScript 诊断                             |
 | `pnpm typecheck`     | tsrs 纯类型检查（node / web 两个 project）                    |
 | `pnpm format`        | Oxfmt                                                         |
 | `pnpm check`         | lint + format check                                           |
@@ -158,7 +155,7 @@ patch，首次发布为 `0.1.0`；需要指定 minor / major 版本时，在 `de
 ```text
 Renderer (Solid, sandboxed)
   │ typed IPC: one command channel + one event channel
-Main (Effect: settings, cores, devices, runs)
+Main (services: settings, cores, devices, runs)
   │ MessagePort protocol
 MaaCore utility process (koffi → libMaaCore.so / MaaCore.dll)
 ```

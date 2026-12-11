@@ -2,8 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Comp
 import { COMMANDS } from "../../../shared/ipc";
 import type { Locale, RoguelikeOperator } from "../../../shared/schemas";
 import { ROGUELIKE_STARTING_OPERS, readStartingOpers, type StartingOper, type TaskField } from "../../../shared/tasks";
-import { command } from "../effect/desktop";
-import { useAppRuntime } from "../effect/solid-effect";
+import { invoke } from "../api/desktop";
 import { pick, t } from "../i18n/i18n";
 import { Chevron } from "./ui/Chevron";
 import { Icon } from "./ui/Icon";
@@ -42,7 +41,6 @@ interface StartingOperPickerProps {
  * the core accepts any Chinese operator name.
  */
 export const StartingOperPicker: Component<StartingOperPickerProps> = (props) => {
-  const runtime = useAppRuntime();
   const [operators, setOperators] = createSignal<ReadonlyArray<RoguelikeOperator>>([]);
   const [avatars, setAvatars] = createSignal<Readonly<Record<string, string>>>({});
   const [slot, setSlot] = createSignal<number | null>(null);
@@ -65,8 +63,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
       return;
     }
     let stale = false;
-    void runtime
-      .runPromise(command(COMMANDS.roguelikeOperators, { theme: value }))
+    void invoke(COMMANDS.roguelikeOperators, { theme: value })
       .then((rows) => {
         catalogue.set(value, rows);
         if (!stale) setOperators(rows);
@@ -161,8 +158,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
     (ids) => {
       if (ids.length === 0) return;
       for (const id of ids) requestedAvatars.add(id);
-      void runtime
-        .runPromise(command(COMMANDS.operatorAvatars, { ids }))
+      void invoke(COMMANDS.operatorAvatars, { ids })
         .then((rows) =>
           setAvatars((current) => ({
             ...current,

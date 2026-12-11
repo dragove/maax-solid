@@ -1,39 +1,30 @@
-// The real Node FileSystem layer over a temp directory is the test boundary; the
-// platform package annotates it unstable upstream.
-/* oxlint-disable effecttsgo/unstable-api-usage */
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CoreInfo } from "../../shared/schemas";
-import type { MaaxError } from "../errors";
-import { EventBusLive } from "../events";
+import {
+  AppSettingsSchema,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type AppSettingsPatch,
+  type CoreInfo,
+} from "../../shared/schemas";
+import { MaaxError } from "../errors";
 import { coreLibraryName } from "../platform";
-import { CoreRegistry, CoreRegistryLive } from "./core-registry";
-import { OperatorLibrary, OperatorLibraryLive, type OperatorLibraryApi } from "./operator-library";
-import { AppPaths, type AppPathInfo } from "./paths";
-import { Settings, SettingsLive } from "./settings";
+import { createCoreRegistry, type CoreRegistryApi } from "./core-registry";
+import { createOperatorLibrary, type OperatorImageSource, type OperatorLibraryApi } from "./operator-library";
+import type { AppPathInfo } from "./paths";
 
-const electron = vi.hoisted(() => ({ imageRequests: [] as string[] }));
+const imageRequests: string[] = [];
 
-vi.mock("electron", async () => {
-  const { existsSync } = await import("node:fs");
-  const { tmpdir: systemTemp } = await import("node:os");
-  return {
-    app: { getPath: () => systemTemp(), isPackaged: false },
-    nativeImage: {
-      createFromPath: (path: string) => {
-        electron.imageRequests.push(path);
-        return {
-          isEmpty: () => !existsSync(path),
-          resize: () => ({ toDataURL: () => "data:image/png;base64,avatar" }),
-        };
-      },
-    },
-  };
-});
+/** Stands in for `nativeImage.createFromPath(...).resize(...).toDataURL()`. */
+const images: OperatorImageSource = {
+  avatar: (path) => {
+    imageRequests.push(path);
+    return existsSync(path) ? "data:image/png;base64,avatar" : undefined;
+  },
+};
 
 const pathsFor = (userData: string): AppPathInfo => ({
   userData,
@@ -75,23 +66,38 @@ const RECRUITMENT = {
   ],
 };
 
-type Deps = OperatorLibrary | CoreRegistry | Settings;
+interface TestSettings {
+  readonly get: () => AppSettings;
+  readonly update: (patch: AppSettingsPatch) => Promise<AppSettings>;
+}
+
+/** The library only reads `get()`; the tests need `update()` to move the choice. */
+const createTestSettings = (): TestSettings => {
+  let current: AppSettings = DEFAULT_SETTINGS;
+  return {
+    get: () => current,
+    update: async (patch) => {
+      const next: Record<string, unknown> = { ...current, ...patch };
+      if (patch.activeCoreId === null) delete next.activeCoreId;
+      current = AppSettingsSchema.assert(next);
+      return current;
+    },
+  };
+};
 
 let directory = "";
-let testLayer: Layer.Layer<Deps>;
+let settings: TestSettings;
+let registry: CoreRegistryApi;
+let library: OperatorLibraryApi;
 
-const run = <A, E>(effect: Effect.Effect<A, E, Deps>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer)));
-
-const failure = <A>(effect: Effect.Effect<A, MaaxError, Deps>): Promise<MaaxError> => run(Effect.flip(effect));
-
-const library = <A, E, R>(
-  use: (api: OperatorLibraryApi) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, OperatorLibrary | R> =>
-  Effect.gen(function* () {
-    const api = yield* OperatorLibrary;
-    return yield* use(api);
-  });
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
+};
 
 interface CoreFixture {
   readonly battleData?: unknown;
@@ -119,34 +125,22 @@ const makeCore = async (root: string, fixture: CoreFixture = {}): Promise<string
   return root;
 };
 
-const addCore = async (root: string, version = "v5.1.0"): Promise<CoreInfo> =>
-  await run(
-    Effect.gen(function* () {
-      const registry = yield* CoreRegistry;
-      const core = yield* registry.addLocal(root);
-      // The catalogue reads the version, not the directory name.
-      yield* registry.markVersion(core.id, version);
-      return { ...core, version };
-    }),
-  );
+const addCore = async (root: string, version = "v5.1.0"): Promise<CoreInfo> => {
+  const core = await registry.addLocal(root);
+  // The catalogue reads the version, not the directory name.
+  await registry.markVersion(core.id, version);
+  return { ...core, version };
+};
 
-const selectCore = (id: string | null): Effect.Effect<void, MaaxError, Deps> =>
-  Effect.gen(function* () {
-    const settings = yield* Settings;
-    yield* settings.update({ activeCoreId: id });
-  });
+const selectCore = (id: string | null): Promise<AppSettings> => settings.update({ activeCoreId: id });
 
 beforeEach(async () => {
   vi.stubEnv("MAAX_DEV_CORE", "");
   directory = await mkdtemp(join(tmpdir(), "maax-"));
-  electron.imageRequests.length = 0;
-  testLayer = OperatorLibraryLive.pipe(
-    Layer.provideMerge(CoreRegistryLive),
-    Layer.provideMerge(SettingsLive),
-    Layer.provideMerge(EventBusLive),
-    Layer.provide(Layer.succeed(AppPaths, pathsFor(directory))),
-    Layer.provide(NodeFileSystemLayer),
-  );
+  imageRequests.length = 0;
+  settings = createTestSettings();
+  registry = await createCoreRegistry({ paths: pathsFor(directory) });
+  library = createOperatorLibrary({ settings, registry, images });
 });
 
 afterEach(async () => {
@@ -159,18 +153,10 @@ describe("operator search", () => {
     const root = await makeCore(join(directory, "core"));
     await addCore(root);
 
-    const { chinese, english, traps, empty } = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          return {
-            chinese: yield* api.search("伊芙"),
-            english: yield* api.search("amiya"),
-            traps: yield* api.search("夹子"),
-            empty: yield* api.search("   "),
-          };
-        }),
-      ),
-    );
+    const chinese = await library.search("伊芙");
+    const english = await library.search("amiya");
+    const traps = await library.search("夹子");
+    const empty = await library.search("   ");
 
     expect(chinese).toEqual([
       { id: "char_134_ifrit", name: "伊芙利特", nameEn: "Ifrit", rarity: 6, profession: "CASTER" },
@@ -186,7 +172,7 @@ describe("operator search", () => {
     const root = await makeCore(join(directory, "core"));
     await addCore(root);
 
-    const matches = await run(library((api) => api.search("a")));
+    const matches = await library.search("a");
 
     // "Amiya" starts with the query; "Glaucus" (6★) and "Lancet-2" (1★) only contain it.
     expect(matches.map((entry) => entry.nameEn)).toEqual(["Amiya", "Glaucus", "Lancet-2"]);
@@ -199,18 +185,11 @@ describe("operator search", () => {
     });
     const newest = await addCore(second, "v5.2.0");
 
-    const { fallback, pinned, released } = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          const fallback = yield* api.search("伊芙");
-          yield* selectCore(first.id);
-          const pinned = yield* api.search("阿米娅");
-          yield* selectCore(null);
-          const released = yield* api.search("伊芙");
-          return { fallback, pinned, released };
-        }),
-      ),
-    );
+    const fallback = await library.search("伊芙");
+    await selectCore(first.id);
+    const pinned = await library.search("阿米娅");
+    await selectCore(null);
+    const released = await library.search("伊芙");
 
     expect(fallback.map((entry) => entry.id)).toEqual(["char_134_ifrit"]);
     expect(pinned.map((entry) => entry.id)).toEqual(["char_002_amiya"]);
@@ -221,7 +200,7 @@ describe("operator search", () => {
 
 describe("operator errors", () => {
   it("reports a missing core for a search", async () => {
-    const error = await failure(library((api) => api.search("阿米娅")));
+    const error = await failure(library.search("阿米娅"));
 
     expect(error.message).toBe("没有可用的核心，无法读取干员数据");
   });
@@ -230,7 +209,7 @@ describe("operator errors", () => {
     const root = await makeCore(join(directory, "core"), { rawBattleData: "{not json" });
     await addCore(root);
 
-    const error = await failure(library((api) => api.search("阿米娅")));
+    const error = await failure(library.search("阿米娅"));
 
     expect(error.message).toBe("无法读取干员数据");
   });
@@ -239,17 +218,9 @@ describe("operator errors", () => {
     const root = await makeCore(join(directory, "core"), { rawBattleData: "{not json" });
     await addCore(root);
 
-    const { roguelike, avatars, known } = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          return {
-            roguelike: yield* api.roguelike("Phantom"),
-            avatars: yield* api.avatars(["char_002_amiya"]),
-            known: yield* api.knownNames,
-          };
-        }),
-      ),
-    );
+    const roguelike = await library.roguelike("Phantom");
+    const avatars = library.avatars(["char_002_amiya"]);
+    const known = await library.knownNames();
 
     expect(roguelike).toEqual([]);
     expect(avatars).toEqual([]);
@@ -260,14 +231,9 @@ describe("operator errors", () => {
     const root = await makeCore(join(directory, "core"));
     await addCore(root);
     await rm(join(root, coreLibraryName()));
-    await run(
-      Effect.gen(function* () {
-        const registry = yield* CoreRegistry;
-        yield* registry.refresh;
-      }),
-    );
+    await registry.refresh();
 
-    const error = await failure(library((api) => api.search("阿米娅")));
+    const error = await failure(library.search("阿米娅"));
 
     expect(error.message).toBe("没有可用的核心，无法读取干员数据");
   });
@@ -278,7 +244,7 @@ describe("roguelike operators", () => {
     const root = await makeCore(join(directory, "core"), { recruitment: RECRUITMENT });
     await addCore(root);
 
-    const operators = await run(library((api) => api.roguelike("Phantom")));
+    const operators = await library.roguelike("Phantom");
 
     expect(operators.map((entry) => [entry.nameEn, entry.recommended])).toEqual([
       ["Ifrit", true],
@@ -292,14 +258,14 @@ describe("roguelike operators", () => {
     const root = await makeCore(join(directory, "core"), { recruitment: RECRUITMENT });
     await addCore(root);
 
-    const operators = await run(library((api) => api.roguelike("Nope")));
+    const operators = await library.roguelike("Nope");
 
     expect(operators.every((entry) => !entry.recommended)).toBe(true);
     expect(operators).toHaveLength(4);
   });
 
   it("returns an empty list without a core", async () => {
-    expect(await run(library((api) => api.roguelike("Phantom")))).toEqual([]);
+    expect(await library.roguelike("Phantom")).toEqual([]);
   });
 });
 
@@ -308,37 +274,34 @@ describe("operator avatars", () => {
     const root = await makeCore(join(directory, "core"), { avatars: ["char_002_amiya", "char_285_medic"] });
     await addCore(root);
 
-    const avatars = await run(
-      library((api) =>
-        api.avatars(["char_002_amiya", "char_134_ifrit", "../evil", "char_002_amiya", "char_285_medic"]),
-      ),
-    );
+    const avatars = library.avatars([
+      "char_002_amiya",
+      "char_134_ifrit",
+      "../evil",
+      "char_002_amiya",
+      "char_285_medic",
+    ]);
 
     expect(avatars).toEqual([
       { id: "char_002_amiya", dataUrl: "data:image/png;base64,avatar" },
       { id: "char_285_medic", dataUrl: "data:image/png;base64,avatar" },
     ]);
-    expect(electron.imageRequests).toHaveLength(3);
+    expect(imageRequests).toHaveLength(3);
   });
 
   it("reuses a decoded avatar for the same core", async () => {
     const root = await makeCore(join(directory, "core"), { avatars: ["char_002_amiya"] });
     await addCore(root);
 
-    const [first, second] = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          return [yield* api.avatars(["char_002_amiya"]), yield* api.avatars(["char_002_amiya"])];
-        }),
-      ),
-    );
+    const first = library.avatars(["char_002_amiya"]);
+    const second = library.avatars(["char_002_amiya"]);
 
     expect(first).toEqual(second);
-    expect(electron.imageRequests.filter((path) => path.endsWith("char_002_amiya.png"))).toHaveLength(1);
+    expect(imageRequests.filter((path) => path.endsWith("char_002_amiya.png"))).toHaveLength(1);
   });
 
   it("returns an empty list without a core", async () => {
-    expect(await run(library((api) => api.avatars(["char_002_amiya"])))).toEqual([]);
+    expect(library.avatars(["char_002_amiya"])).toEqual([]);
   });
 });
 
@@ -347,7 +310,7 @@ describe("known operator names", () => {
     const root = await makeCore(join(directory, "core"));
     await addCore(root);
 
-    const names = await run(library((api) => api.knownNames));
+    const names = await library.knownNames();
 
     expect(names).toBeInstanceOf(Set);
     expect([...(names ?? [])].sort()).toEqual(
@@ -356,6 +319,6 @@ describe("known operator names", () => {
   });
 
   it("is undefined without a core", async () => {
-    expect(await run(library((api) => api.knownNames))).toBeUndefined();
+    expect(await library.knownNames()).toBeUndefined();
   });
 });

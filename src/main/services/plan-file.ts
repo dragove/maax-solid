@@ -1,8 +1,7 @@
 import "../../shared/ark";
 import { type } from "arktype";
-import { Effect } from "effect";
 import { TaskConfigSchema, type TaskPlan } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
+import { maaxError } from "../errors";
 
 /**
  * The portable task-plan file format.
@@ -18,11 +17,18 @@ export const PlanFileSchema = type({
 });
 export type PlanFile = typeof PlanFileSchema.infer;
 
-export const decodePlanFile = (raw: unknown): Effect.Effect<PlanFile, MaaxError> =>
-  Effect.try({
-    try: () => PlanFileSchema.assert(raw),
-    catch: (cause) => maaxError("计划文件格式无效", cause),
-  });
+/**
+ * Validate a picked file. Decoding is synchronous; the function is async
+ * because the plan import is, and a bad file then rejects with the message the
+ * user sees instead of throwing past the caller.
+ */
+export const decodePlanFile = async (raw: unknown): Promise<PlanFile> => {
+  try {
+    return PlanFileSchema.assert(raw);
+  } catch (cause) {
+    throw maaxError("计划文件格式无效", cause);
+  }
+};
 
 export const encodePlanFile = (plan: TaskPlan): PlanFile => ({
   version: 1,

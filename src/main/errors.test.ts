@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import { describeError, maaxError } from "./errors";
 
 /**
- * No service effect is executed here: `errors.ts` reaches Effect only through the
- * `Schema.TaggedError` base class of `MaaxError`. Every test goes through the module's
- * own `maaxError` factory and `describeError`, whose signatures the rewrite keeps.
+ * `MaaxError` is a plain `Error` subclass, so every test goes through the module's
+ * own `maaxError` factory and `describeError`.
  */
 
 describe("maaxError", () => {

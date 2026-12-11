@@ -2,9 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /**
- * Atomic JSON persistence for the small stores added after the Effect service
- * boundary was defined. They deliberately use Node fs at the edge instead of
- * adding another exception for Effect 4's unstable `FileSystem` service.
+ * Atomic JSON persistence for the small stores. Node's fs is used directly at
+ * the edge instead of behind an adapter.
  */
 export async function readJsonFile(path: string): Promise<unknown> {
   try {

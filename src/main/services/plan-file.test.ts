@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import type { TaskPlan } from "../../shared/schemas";
 import { createTask } from "../../shared/tasks";
@@ -18,22 +17,22 @@ describe("plan file", () => {
     const file = encodePlanFile(plan);
     expect(file).toMatchObject({ version: 1, name: "我的计划" });
 
-    const decoded = await Effect.runPromise(decodePlanFile(JSON.parse(JSON.stringify(file))));
+    const decoded = await decodePlanFile(JSON.parse(JSON.stringify(file)));
     expect(decoded.name).toBe("我的计划");
     expect(decoded.tasks.map((task) => task.id)).toEqual(["00000000-0000-4000-8000-000000000001"]);
   });
 
   it("accepts a file without a version or name", async () => {
-    const decoded = await Effect.runPromise(
-      decodePlanFile({ tasks: [createTask("Fight", "00000000-0000-4000-8000-000000000002")] }),
-    );
+    const decoded = await decodePlanFile({
+      tasks: [createTask("Fight", "00000000-0000-4000-8000-000000000002")],
+    });
     expect(decoded.version).toBeUndefined();
     expect(decoded.tasks).toHaveLength(1);
   });
 
   it("rejects a file whose tasks are not task configs", async () => {
-    await expect(Effect.runPromise(decodePlanFile({ tasks: [{ type: "Nope" }] }))).rejects.toThrow();
-    await expect(Effect.runPromise(decodePlanFile({ name: "no tasks" }))).rejects.toThrow();
+    await expect(decodePlanFile({ tasks: [{ type: "Nope" }] })).rejects.toThrow();
+    await expect(decodePlanFile({ name: "no tasks" })).rejects.toMatchObject({ message: "计划文件格式无效" });
   });
 
   it("strips characters a file name cannot carry", () => {

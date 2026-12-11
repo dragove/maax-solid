@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMMANDS, type CommandName } from "../../../shared/ipc";
 import {
@@ -29,18 +28,7 @@ import {
   type StageCatalog,
   type TaskPlan,
 } from "../../../shared/schemas";
-import {
-  DesktopBridge,
-  DesktopBridgeLive,
-  bootstrap as bootstrapCommand,
-  command,
-  describeError,
-  subscribeEvents,
-} from "./desktop";
-
-/** Turns a bridge effect into a promise; after the rewrite it returns its argument. */
-const run = <A, E>(effect: Effect.Effect<A, E, DesktopBridge>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(DesktopBridgeLive)));
+import { describeError, invoke, subscribeEvents } from "./desktop";
 
 const CORE: CoreInfo = {
   id: "core-1",
@@ -316,7 +304,7 @@ afterEach(() => {
 });
 
 /** Dynamic command call for the fixture table; the per-command types are checked above. */
-const call = (name: CommandName, payload: unknown): Promise<unknown> => run(command(name, payload as never));
+const call = (name: CommandName, payload: unknown): Promise<unknown> => invoke(name, payload as never);
 
 /** Resolves with the thrown value so the error itself can be inspected. */
 const attempt = (name: CommandName, payload: unknown): Promise<unknown> =>
@@ -326,21 +314,21 @@ const attempt = (name: CommandName, payload: unknown): Promise<unknown> =>
 const failureText = async (name: CommandName, payload: unknown): Promise<string> =>
   describeError(await attempt(name, payload));
 
-describe("command", () => {
+describe("invoke", () => {
   it("forwards the command name and payload to the preload bridge unchanged", async () => {
     respond = async () => ({ ok: true, value: CORE });
-    await run(command(COMMANDS.addCore, { root: "/cores/x" }));
+    await invoke(COMMANDS.addCore, { root: "/cores/x" });
     expect(invokeCalls).toStrictEqual([{ command: "cores.add", payload: { root: "/cores/x" } }]);
   });
 
   it("unwraps a success envelope", async () => {
     respond = async () => ({ ok: true, value: CORE });
-    await expect(run(command(COMMANDS.addCore, { root: "/cores/x" }))).resolves.toStrictEqual(CORE);
+    await expect(invoke(COMMANDS.addCore, { root: "/cores/x" })).resolves.toStrictEqual(CORE);
   });
 
-  it("exposes the initial bootstrap as a ready-made effect", async () => {
+  it("resolves the initial bootstrap through the same helper", async () => {
     respond = async () => ({ ok: true, value: BOOTSTRAP });
-    await expect(run(bootstrapCommand)).resolves.toStrictEqual(BOOTSTRAP);
+    await expect(invoke(COMMANDS.bootstrap, undefined)).resolves.toStrictEqual(BOOTSTRAP);
   });
 
   it("rejects with the failure tag, message and detail", async () => {
@@ -435,7 +423,7 @@ describe("subscribeEvents", () => {
 describe("describeError", () => {
   it("formats a bridge failure as operation: reason", async () => {
     respond = async () => ({ ok: false, error: { tag: "MaaxError", message: "启动失败" } });
-    const error = await run(command(COMMANDS.bootstrap, undefined)).catch((cause: unknown) => cause);
+    const error = await invoke(COMMANDS.bootstrap, undefined).catch((cause: unknown) => cause);
     expect(describeError(error)).toBe("MaaxError: 启动失败");
   });
 

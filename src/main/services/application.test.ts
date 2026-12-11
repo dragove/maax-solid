@@ -1,5 +1,3 @@
-import { layer as NodeFileSystemLive } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer, ManagedRuntime } from "effect";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,24 +11,24 @@ import {
   type TaskType,
 } from "../../shared/schemas";
 import { createTask } from "../../shared/tasks";
-import type { MaaxError } from "../errors";
-import { EventBus, EventBusLive } from "../events";
+import { MaaxError } from "../errors";
+import { createEventBus } from "../events";
 import { coreLibraryPath, coreResourceConfigPath } from "../platform";
-import { Application, ApplicationLive, type ApplicationApi } from "./application";
-import { CopilotSetupLive } from "./copilot-setup";
-import { CoreInstallerLive } from "./core-installer";
-import { CoreRegistryLive } from "./core-registry";
-import { Downloader } from "./download";
-import { OperatorLibraryLive } from "./operator-library";
-import { AppPathsLive } from "./paths";
-import { PrtsLibraryLive } from "./prts-library";
-import { ResourceUpdaterLive } from "./resource-updater";
-import { RunHistoryLive } from "./run-history";
-import { ScheduleStoreLive } from "./schedules";
-import { SettingsLive } from "./settings";
-import { StageCatalogLive } from "./stage-catalog-service";
-import { ToolDataLive } from "./tool-data";
-import { WorkspaceLive } from "./workspace";
+import { createApplication, type ApplicationApi } from "./application";
+import { createCopilotSetup } from "./copilot-setup";
+import { createCoreInstaller, type CoreInstallerHost } from "./core-installer";
+import { createCoreRegistry } from "./core-registry";
+import type { DownloaderApi } from "./download";
+import { createOperatorLibrary, type OperatorImageSource } from "./operator-library";
+import { createPaths } from "./paths";
+import { createPrtsLibrary } from "./prts-library";
+import { createResourceUpdater } from "./resource-updater";
+import { createRunHistory } from "./run-history";
+import { createScheduleStore } from "./schedules";
+import { createSettings } from "./settings";
+import { createStageCatalogService } from "./stage-catalog-service";
+import { createToolData } from "./tool-data";
+import { createWorkspace } from "./workspace";
 
 /* -------------------------------------------------------------------------- */
 /* Boundaries                                                                  */
@@ -85,7 +83,6 @@ vi.mock("electron", async () => {
       }
       show(): void {}
     },
-    nativeImage: { createFromPath: () => ({}) },
   };
 });
 
@@ -184,41 +181,22 @@ vi.mock("./adb", () => ({
 }));
 
 /* -------------------------------------------------------------------------- */
-/* Service graph (mirrors src/main/runtime.ts with the downloader replaced)    */
+/* Service graph (the real services, one temp directory per test)              */
 /* -------------------------------------------------------------------------- */
 
-/* oxlint-disable effecttsgo/unstable-api-usage -- this harness mirrors src/main/runtime.ts, which owns the Node service layers. */
-const DownloaderStub = Layer.succeed(Downloader, {
-  download: () => Effect.die("the tests never download"),
-});
+/** The tests never download; the installer and the resource updater need the seam only. */
+const downloader: DownloaderApi = {
+  download: () => Promise.reject(new Error("the tests never download")),
+};
 
-const CoreInstallerWithDeps = CoreInstallerLive.pipe(
-  Layer.provideMerge(SettingsLive),
-  Layer.provideMerge(CoreRegistryLive),
-  Layer.provideMerge(EventBusLive),
-  Layer.provideMerge(AppPathsLive),
-  Layer.provideMerge(DownloaderStub),
-  Layer.provideMerge(NodeFileSystemLive),
-);
+/** No download confirmation is ever reached, so the message box is never opened. */
+const installerHost: CoreInstallerHost = {
+  isPackaged: false,
+  showMessageBox: async () => ({ response: 1 }),
+};
 
-const TestLive = ApplicationLive.pipe(
-  Layer.provideMerge(CopilotSetupLive),
-  Layer.provideMerge(PrtsLibraryLive),
-  Layer.provideMerge(ResourceUpdaterLive),
-  Layer.provideMerge(RunHistoryLive),
-  Layer.provideMerge(ScheduleStoreLive),
-  Layer.provideMerge(ToolDataLive),
-  Layer.provideMerge(SettingsLive),
-  Layer.provideMerge(StageCatalogLive),
-  Layer.provideMerge(OperatorLibraryLive),
-  Layer.provideMerge(WorkspaceLive),
-  Layer.provideMerge(CoreRegistryLive),
-  Layer.provideMerge(CoreInstallerWithDeps),
-  Layer.provideMerge(EventBusLive),
-  Layer.provideMerge(AppPathsLive),
-  Layer.provideMerge(DownloaderStub),
-  Layer.provideMerge(NodeFileSystemLive),
-);
+/** No avatars are decoded here; the operator library only needs the seam. */
+const operatorImages: OperatorImageSource = { avatar: () => undefined };
 
 /* -------------------------------------------------------------------------- */
 /* Harness                                                                     */
@@ -237,24 +215,18 @@ interface StoredHistoryEntry {
   tasks: Array<{ type: string; status: string }>;
 }
 
-let runtime: ManagedRuntime.ManagedRuntime<Application | EventBus, never>;
 let app: ApplicationApi;
 let events: Array<MaaxEvent> = [];
 let unsubscribe: (() => void) | undefined;
 
-/** The one place this file touches Effect; after the rewrite it is identity. */
-const run = <A, E>(effect: Effect.Effect<A, E, Application | EventBus>): Promise<A> => runtime.runPromise(effect);
-
-/** Resolve with the typed failure the user would see instead of the fiber. */
-const failure = async (
-  effect: Effect.Effect<unknown, MaaxError, Application | EventBus>,
-): Promise<{ message: string; detail?: string }> => {
-  try {
-    await run(effect);
-  } catch (error) {
-    return error as { message: string; detail?: string };
-  }
-  throw new Error("expected the effect to fail");
+/** Resolve with the typed failure the user would see instead of the rejection. */
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
 };
 
 /** Let the fire-and-forget writes behind a callback finish. */
@@ -315,10 +287,10 @@ const readConfig = async <A>(name: string): Promise<A> =>
 const storedWorkspace = (): Promise<StoredWorkspace> => readConfig<StoredWorkspace>("workspace.json");
 const storedHistory = (): Promise<Array<StoredHistoryEntry>> => readConfig<Array<StoredHistoryEntry>>("history.json");
 
-const deviceViews = () => run(app.getDevices);
+const deviceViews = () => app.getDevices();
 
 const addDevice = async (name: string, address = "127.0.0.1:7555") =>
-  run(app.addDevice({ name, address, adbPath: "", config: "General", clientType: "Official", remark: "" }));
+  app.addDevice({ name, address, adbPath: "", config: "General", clientType: "Official", remark: "" });
 
 /** A directory the core registry accepts as a ready install. */
 const addReadyCore = async () => {
@@ -326,21 +298,21 @@ const addReadyCore = async () => {
   await mkdir(join(root, "resource"), { recursive: true });
   await writeFile(coreLibraryPath(root), "");
   await writeFile(coreResourceConfigPath(root), "{}");
-  return run(app.addCore(root));
+  return app.addCore(root);
 };
 
 const connectedDevice = async (name = "MuMu") => {
   await addReadyCore();
   const view = await addDevice(name);
-  await run(app.connectDevice(view.profile.id));
+  await app.connectDevice(view.profile.id);
   const host = hosts.instances.at(-1);
   if (host === undefined) throw new Error("connecting did not start a core host");
   return { deviceId: view.profile.id, host };
 };
 
 const planWith = async (deviceId: string, types: ReadonlyArray<TaskType>, name = "Daily"): Promise<TaskPlan> => {
-  const plan = await run(app.createPlan(deviceId, name));
-  return run(app.savePlan({ ...plan, tasks: plan.tasks.filter((task) => types.includes(task.type)) }));
+  const plan = await app.createPlan(deviceId, name);
+  return await app.savePlan({ ...plan, tasks: plan.tasks.filter((task) => types.includes(task.type)) });
 };
 
 const writeCopilot = async (name: string): Promise<string> => {
@@ -364,16 +336,40 @@ beforeEach(async () => {
   electron.save = { canceled: true, filePath: undefined };
   events = [];
   waiters.length = 0;
-  runtime = ManagedRuntime.make(TestLive);
-  app = await runtime.runPromise(Application);
-  const bus = await runtime.runPromise(EventBus);
+
+  const paths = createPaths(electron.userData);
+  const bus = createEventBus();
+  const settings = await createSettings({ paths, bus });
+  const registry = await createCoreRegistry({ paths });
+  const installer = await createCoreInstaller({ paths, registry, settings, bus, downloader, host: installerHost });
+  const workspace = await createWorkspace({ paths });
+  const history = await createRunHistory({ paths });
+  const schedules = await createScheduleStore({ paths });
+  const copilotSetup = await createCopilotSetup({ paths });
+  const toolData = await createToolData({ paths, registry, settings });
+  const resourceUpdater = await createResourceUpdater({ paths, downloader });
+  app = await createApplication({
+    paths,
+    bus,
+    settings,
+    registry,
+    installer,
+    workspace,
+    history,
+    schedules,
+    copilotSetup,
+    toolData,
+    resourceUpdater,
+    prts: createPrtsLibrary({ paths }),
+    operators: createOperatorLibrary({ settings, registry, images: operatorImages }),
+    stages: createStageCatalogService({ settings }),
+  });
   unsubscribe = bus.on(dispatch);
 });
 
 afterEach(async () => {
   unsubscribe?.();
-  await run(app.shutdown).catch(() => undefined);
-  await runtime.dispose();
+  await app.shutdown().catch(() => undefined);
   await rm(electron.userData, { recursive: true, force: true });
 });
 
@@ -383,7 +379,7 @@ afterEach(async () => {
 
 describe("bootstrap", () => {
   it("reports an empty, idle app", async () => {
-    const payload = await run(app.bootstrap);
+    const payload = app.bootstrap();
     expect(payload.runtime.app).toEqual({ name: "Maax", version: "0.2.2", packaged: false, locale: "zh-CN" });
     expect(payload.runtime.security).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false });
     expect(payload.runtime.system.platform).toBe(process.platform);
@@ -399,10 +395,10 @@ describe("bootstrap", () => {
   });
 
   it("returns the same payload twice and includes a newly added device", async () => {
-    const before = await run(app.bootstrap);
-    expect(await run(app.bootstrap)).toEqual(before);
+    const before = app.bootstrap();
+    expect(app.bootstrap()).toEqual(before);
     await addDevice("MuMu");
-    const after = await run(app.bootstrap);
+    const after = app.bootstrap();
     expect(after.devices.map((view) => view.profile.name)).toEqual(["MuMu"]);
     expect(after.devices[0]!.status).toBe("offline");
     expect(after.plans.map((plan) => plan.name)).toEqual(["Default"]);
@@ -420,7 +416,7 @@ describe("devices", () => {
     expect(view.status).toBe("offline");
     expect(view.profile.name).toBe("MuMu");
     expect(view.profile.address).toBe("127.0.0.1:7555");
-    const plans = await run(app.getPlans);
+    const plans = app.getPlans();
     expect(plans).toHaveLength(1);
     expect(plans[0]!.name).toBe("Default");
     expect(view.profile.activePlanId).toBe(plans[0]!.id);
@@ -436,15 +432,15 @@ describe("devices", () => {
     const unnamed = await addDevice("", "10.0.0.2:5555");
     expect(first.profile.id).not.toBe(second.profile.id);
     expect(unnamed.profile.name).toBe("10.0.0.2:5555");
-    expect((await deviceViews()).map((view) => view.profile.name)).toEqual(["MuMu", "MuMu", "10.0.0.2:5555"]);
-    expect(await run(app.getPlans)).toHaveLength(3);
+    expect(deviceViews().map((view) => view.profile.name)).toEqual(["MuMu", "MuMu", "10.0.0.2:5555"]);
+    expect(app.getPlans()).toHaveLength(3);
   });
 
   it("renames a device and keeps the old name when the patch is blank", async () => {
     const view = await addDevice("MuMu");
-    const renamed = await run(app.updateDevice(view.profile.id, { name: "  Phone  " }));
+    const renamed = await app.updateDevice(view.profile.id, { name: "  Phone  " });
     expect(renamed.profile.name).toBe("Phone");
-    expect((await run(app.updateDevice(view.profile.id, { name: "   " }))).profile.name).toBe("Phone");
+    expect((await app.updateDevice(view.profile.id, { name: "   " })).profile.name).toBe("Phone");
     expect((await storedWorkspace()).devices[0]!.name).toBe("Phone");
     expect(deviceEvents()).toHaveLength(3);
     expect((await failure(app.updateDevice("missing", { name: "x" }))).message).toBe("设备不存在");
@@ -452,11 +448,14 @@ describe("devices", () => {
 
   it("removes a device together with its plans and schedule", async () => {
     const view = await addDevice("MuMu");
-    await run(
-      app.saveSchedule({ deviceId: view.profile.id, enabled: true, time: "04:00", weekdays: [1, 2, 3, 4, 5, 6, 0] }),
-    );
-    expect(await run(app.removeDevice(view.profile.id))).toEqual([]);
-    expect(await run(app.getPlans)).toEqual([]);
+    await app.saveSchedule({
+      deviceId: view.profile.id,
+      enabled: true,
+      time: "04:00",
+      weekdays: [1, 2, 3, 4, 5, 6, 0],
+    });
+    expect(await app.removeDevice(view.profile.id)).toEqual([]);
+    expect(app.getPlans()).toEqual([]);
     expect(lastSchedulesEvent()!.schedules).toEqual([]);
     const stored = await storedWorkspace();
     expect(stored.devices).toEqual([]);
@@ -486,14 +485,14 @@ describe("devices", () => {
     });
     expect((await storedWorkspace()).devices[0]!.lastConnectedAt).toBeTypeOf("number");
     // a second connect on a live device is a no-op, not a second host
-    expect(await run(app.connectDevice(deviceId))).toMatchObject({ status: "online" });
+    expect(await app.connectDevice(deviceId)).toMatchObject({ status: "online" });
     expect(hosts.instances).toHaveLength(1);
     expect(host.ops()).toEqual(["create-session", "connect"]);
   });
 
   it("captures a screenshot and keeps the resolution on the device", async () => {
     const { deviceId, host } = await connectedDevice();
-    const shot = await run(app.screenshotDevice(deviceId));
+    const shot = await app.screenshotDevice(deviceId);
     expect(shot).toMatchObject({ width: 1280, height: 720 });
     expect(host.requests.at(-1)).toMatchObject({ op: "screenshot", sessionId: deviceId, timeoutMs: 60_000 });
     expect(lastDeviceEvent()!.device.resolution).toEqual({ width: 1280, height: 720 });
@@ -503,7 +502,7 @@ describe("devices", () => {
     const view = await addDevice("MuMu");
     const error = await failure(app.connectDevice(view.profile.id));
     expect(error.message).toBe("还没有可用的 MaaCore，请先在设置中导入或下载核心");
-    const device = (await deviceViews())[0]!;
+    const device = deviceViews()[0]!;
     expect(device.status).toBe("error");
     expect(device.lastError).toBe(error.message);
     expect(lastDeviceEvent()!.device.status).toBe("error");
@@ -522,7 +521,7 @@ describe("devices", () => {
     const refused = await failure(app.connectDevice(view.profile.id));
     expect(refused.message).toBe("无法连接设备");
     expect(refused.detail).toBe("connect failed: ECONNREFUSED");
-    expect((await deviceViews())[0]!.lastError).toBe("无法连接设备：connect failed: ECONNREFUSED");
+    expect(deviceViews()[0]!.lastError).toBe("无法连接设备：connect failed: ECONNREFUSED");
     expect(hosts.instances).toHaveLength(0);
   });
 
@@ -531,7 +530,7 @@ describe("devices", () => {
     const view = await addDevice("MuMu");
     hosts.respond = (request) => (request.op === "connect" ? { callId: 0 } : {});
     expect((await failure(app.connectDevice(view.profile.id))).message).toBe("连接请求被 MaaCore 拒绝");
-    const device = (await deviceViews())[0]!;
+    const device = deviceViews()[0]!;
     expect(device.status).toBe("error");
     expect(device.lastError).toBe("连接请求被 MaaCore 拒绝");
   });
@@ -547,34 +546,34 @@ describe("devices", () => {
     const error = await failure(app.connectDevice(view.profile.id));
     expect(error.message).toBe("连接失败");
     expect(error.detail).toBe("adb: device offline");
-    expect((await deviceViews())[0]!.lastError).toBe("连接失败：adb: device offline");
+    expect(deviceViews()[0]!.lastError).toBe("连接失败：adb: device offline");
   });
 
   it("keeps a shared host alive until its last device disconnects", async () => {
     await addReadyCore();
     const first = await addDevice("MuMu");
     const second = await addDevice("Nox", "127.0.0.1:62001");
-    await run(app.connectDevice(first.profile.id));
-    await run(app.connectDevice(second.profile.id));
+    await app.connectDevice(first.profile.id);
+    await app.connectDevice(second.profile.id);
     expect(hosts.instances).toHaveLength(1);
     const host = hosts.instances[0]!;
     expect(host.ops()).toEqual(["create-session", "connect", "create-session", "connect"]);
-    await run(app.disconnectDevice(first.profile.id));
+    await app.disconnectDevice(first.profile.id);
     expect(host.stopped).toBe(false);
     expect(lastEngineEvent()!.engine).toMatchObject({ phase: "ready", sessionCount: 1 });
-    await run(app.disconnectDevice(second.profile.id));
+    await app.disconnectDevice(second.profile.id);
     expect(host.stopped).toBe(true);
     expect(lastEngineEvent()!.engine).toEqual({ phase: "idle", sessionCount: 0 });
   });
 
   it("disconnects: destroys the session and stops the idle host", async () => {
     const { deviceId, host } = await connectedDevice();
-    const view = await run(app.disconnectDevice(deviceId));
+    const view = await app.disconnectDevice(deviceId);
     expect(view.status).toBe("offline");
     expect(host.ops()).toEqual(["create-session", "connect", "destroy-session"]);
     expect(host.stopped).toBe(true);
     expect(lastEngineEvent()!.engine).toEqual({ phase: "idle", sessionCount: 0 });
-    expect((await deviceViews())[0]!.status).toBe("offline");
+    expect(deviceViews()[0]!.status).toBe("offline");
   });
 });
 
@@ -585,7 +584,7 @@ describe("devices", () => {
 describe("plans", () => {
   it("creates plans with unique names and makes the newest one active", async () => {
     const view = await addDevice("MuMu");
-    const first = await run(app.createPlan(view.profile.id, ""));
+    const first = await app.createPlan(view.profile.id, "");
     expect(first.name).toBe("计划");
     expect(first.tasks).toHaveLength(7);
     expect(first.tasks.filter((task) => task.enabled).map((task) => task.type)).toEqual([
@@ -596,9 +595,9 @@ describe("plans", () => {
       "Mall",
       "Award",
     ]);
-    const second = await run(app.createPlan(view.profile.id, "计划"));
+    const second = await app.createPlan(view.profile.id, "计划");
     expect(second.name).toBe("计划 2");
-    expect((await deviceViews())[0]!.profile.activePlanId).toBe(second.id);
+    expect(deviceViews()[0]!.profile.activePlanId).toBe(second.id);
     expect(lastPlansEvent()!.plans.map((plan) => plan.name)).toEqual(["Default", "计划", "计划 2"]);
     expect(tags()).toContain("device-updated");
   });
@@ -610,45 +609,45 @@ describe("plans", () => {
   it("duplicates a plan with fresh task ids", async () => {
     const view = await addDevice("MuMu");
     const plan = await planWith(view.profile.id, ["StartUp", "Fight"]);
-    const copy = await run(app.duplicatePlan(plan.id));
+    const copy = await app.duplicatePlan(plan.id);
     expect(copy.name).toBe("Daily copy");
     expect(copy.id).not.toBe(plan.id);
     expect(copy.deviceId).toBe(plan.deviceId);
     expect(copy.tasks.map((task) => task.type)).toEqual(["StartUp", "Fight"]);
     const sourceIds = plan.tasks.map((task) => task.id);
     for (const task of copy.tasks) expect(sourceIds).not.toContain(task.id);
-    expect((await run(app.duplicatePlan(plan.id))).name).toBe("Daily copy 2");
+    expect((await app.duplicatePlan(plan.id)).name).toBe("Daily copy 2");
     expect((await failure(app.duplicatePlan("missing"))).message).toBe("任务计划不存在");
   });
 
   it("renames a plan, trims the name and refuses an empty one", async () => {
     const view = await addDevice("MuMu");
-    const plan = await run(app.createPlan(view.profile.id, "Daily"));
+    const plan = await app.createPlan(view.profile.id, "Daily");
     expect((await failure(app.renamePlan(plan.id, "   "))).message).toBe("计划名称不能为空");
-    const renamed = await run(app.renamePlan(plan.id, "  Night  "));
+    const renamed = await app.renamePlan(plan.id, "  Night  ");
     expect(renamed.name).toBe("Night");
-    expect((await run(app.getPlans)).find((item) => item.id === plan.id)!.name).toBe("Night");
+    expect(app.getPlans().find((item) => item.id === plan.id)!.name).toBe("Night");
     expect((await storedWorkspace()).plans.map((item) => item.name)).toContain("Night");
     expect((await failure(app.renamePlan("missing", "x"))).message).toBe("任务计划不存在");
   });
 
   it("saves and removes plans, announcing every change", async () => {
     const view = await addDevice("MuMu");
-    const plan = await run(app.createPlan(view.profile.id, "Daily"));
-    const saved = await run(app.savePlan({ ...plan, tasks: plan.tasks.filter((task) => task.type === "Fight") }));
+    const plan = await app.createPlan(view.profile.id, "Daily");
+    const saved = await app.savePlan({ ...plan, tasks: plan.tasks.filter((task) => task.type === "Fight") });
     expect(saved.tasks).toHaveLength(1);
     expect(lastPlansEvent()!.plans.find((item) => item.id === plan.id)!.tasks).toHaveLength(1);
     expect((await failure(app.savePlan({ ...plan, id: "missing" }))).message).toBe("任务计划不存在");
-    expect((await run(app.removePlan(plan.id))).map((item) => item.id)).not.toContain(plan.id);
+    expect((await app.removePlan(plan.id)).map((item) => item.id)).not.toContain(plan.id);
     expect(lastPlansEvent()!.plans.map((item) => item.id)).not.toContain(plan.id);
     expect((await storedWorkspace()).plans.map((item) => item.id)).not.toContain(plan.id);
   });
 
   it("switches the active plan and reports the device", async () => {
     const view = await addDevice("MuMu");
-    const first = await run(app.createPlan(view.profile.id, "Daily"));
-    await run(app.createPlan(view.profile.id, "Night"));
-    const updated = await run(app.setActivePlan(view.profile.id, first.id));
+    const first = await app.createPlan(view.profile.id, "Daily");
+    await app.createPlan(view.profile.id, "Night");
+    const updated = await app.setActivePlan(view.profile.id, first.id);
     expect(updated.profile.activePlanId).toBe(first.id);
     expect(lastDeviceEvent()!.device.profile.activePlanId).toBe(first.id);
     expect((await failure(app.setActivePlan(view.profile.id, "missing"))).message).toBe("任务计划不存在");
@@ -656,11 +655,11 @@ describe("plans", () => {
 
   it("exports a plan through the save dialog and cancels silently", async () => {
     const view = await addDevice("MuMu");
-    const plan = await run(app.createPlan(view.profile.id, "Daily"));
-    expect(await run(app.exportPlan(plan.id))).toBeNull();
+    const plan = await app.createPlan(view.profile.id, "Daily");
+    expect(await app.exportPlan(plan.id)).toBeNull();
     const target = join(electron.userData, "exported.json");
     electron.save = { canceled: false, filePath: target };
-    expect(await run(app.exportPlan(plan.id))).toBe(target);
+    expect(await app.exportPlan(plan.id)).toBe(target);
     const payload = JSON.parse(await readFile(target, "utf8")) as { version: number; name: string; tasks: unknown };
     expect(payload).toEqual({ version: 1, name: "Daily", tasks: plan.tasks });
   });
@@ -675,7 +674,7 @@ describe("runs", () => {
     const { deviceId, host } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp", "Fight"]);
     host.requests.length = 0;
-    const snapshot = await run(app.startRun(deviceId, plan.id));
+    const snapshot = await app.startRun(deviceId, plan.id);
     expect(snapshot.status).toBe("running");
     expect(snapshot.deviceId).toBe(deviceId);
     expect(snapshot.planId).toBe(plan.id);
@@ -691,14 +690,14 @@ describe("runs", () => {
     expect(host.requests.at(-1)).toMatchObject({ op: "start", sessionId: deviceId });
     const statuses = runEvents().map((event) => event.run.status);
     expect(statuses).toEqual(["preparing", "running"]);
-    expect((await deviceViews())[0]!.status).toBe("running");
+    expect(deviceViews()[0]!.status).toBe("running");
     expect(lastEngineEvent()!.engine.phase).toBe("running");
   });
 
   it("refuses a plan with no enabled task", async () => {
     const { deviceId } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp"]);
-    await run(app.savePlan({ ...plan, tasks: plan.tasks.map((task) => ({ ...task, enabled: false })) }));
+    await app.savePlan({ ...plan, tasks: plan.tasks.map((task) => ({ ...task, enabled: false })) });
     expect((await failure(app.startRun(deviceId, plan.id))).message).toBe("没有启用的任务，请至少启用一个");
     expect(tags()).not.toContain("run-updated");
     expect(hosts.instances.at(-1)!.ops()).not.toContain("append-task");
@@ -706,8 +705,8 @@ describe("runs", () => {
 
   it("refuses a task whose required field is empty", async () => {
     const { deviceId, host } = await connectedDevice();
-    const plan = await run(app.createPlan(deviceId, "Copilot"));
-    await run(app.savePlan({ ...plan, tasks: [createTask("Copilot")] }));
+    const plan = await app.createPlan(deviceId, "Copilot");
+    await app.savePlan({ ...plan, tasks: [createTask("Copilot")] });
     const error = await failure(app.startRun(deviceId, plan.id));
     expect(error.message).toBe("任务「Copilot」缺少必备设置");
     expect(error.detail).toBe("本地作业文件");
@@ -726,11 +725,11 @@ describe("runs", () => {
   it("projects core callbacks onto the run and the device", async () => {
     const { deviceId, host } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp", "Fight"]);
-    await run(app.startRun(deviceId, plan.id));
+    await app.startRun(deviceId, plan.id);
     host.fire(deviceId, 10001, { taskid: 1000, details: {} });
     expect(lastRun().tasks[0]!.status).toBe("running");
     expect(lastRun().currentTaskId).toBe(1000);
-    expect((await deviceViews())[0]!.status).toBe("running");
+    expect(deviceViews()[0]!.status).toBe("running");
     host.fire(deviceId, 10002, { taskid: 1000 });
     expect(lastRun().tasks[0]!.status).toBe("completed");
     expect(lastRun().tasks[0]!.endedAt).toBeTypeOf("number");
@@ -744,7 +743,7 @@ describe("runs", () => {
   it("records a finished run in history exactly once", async () => {
     const { deviceId, host } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp", "Fight"]);
-    const started = await run(app.startRun(deviceId, plan.id));
+    const started = await app.startRun(deviceId, plan.id);
     const recorded = nextHistory();
     host.fire(deviceId, 3, {});
     const event = await recorded;
@@ -761,7 +760,7 @@ describe("runs", () => {
     });
     expect(event.history.entries[0]!.tasks.map((task) => task.type)).toEqual(["StartUp", "Fight"]);
     expect(await storedHistory()).toHaveLength(1);
-    expect((await deviceViews())[0]!.status).toBe("online");
+    expect(deviceViews()[0]!.status).toBe("online");
     // a late terminal callback must not write a second entry
     host.fire(deviceId, 10004, {});
     await settle();
@@ -772,14 +771,14 @@ describe("runs", () => {
   it("stops a run and marks every unfinished task stopped", async () => {
     const { deviceId, host } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp", "Fight"]);
-    await run(app.startRun(deviceId, plan.id));
+    await app.startRun(deviceId, plan.id);
     host.fire(deviceId, 10001, { taskid: 1000 });
     const recorded = nextHistory();
-    const stopped = await run(app.stopRun(deviceId));
+    const stopped = await app.stopRun(deviceId);
     expect(stopped.status).toBe("stopped");
     expect(stopped.tasks.map((task) => task.status)).toEqual(["stopped", "stopped"]);
     expect(host.ops().at(-1)).toBe("stop");
-    expect((await deviceViews())[0]!.status).toBe("online");
+    expect(deviceViews()[0]!.status).toBe("online");
     expect(lastEngineEvent()!.engine.phase).toBe("ready");
     expect((await recorded).history.entries[0]!.status).toBe("stopped");
   });
@@ -787,7 +786,7 @@ describe("runs", () => {
   it("marks the queue failed when the core host exits", async () => {
     const { deviceId, host } = await connectedDevice();
     const plan = await planWith(deviceId, ["StartUp", "Fight"]);
-    await run(app.startRun(deviceId, plan.id));
+    await app.startRun(deviceId, plan.id);
     host.fire(deviceId, 10001, { taskid: 1000 });
     const recorded = nextHistory();
     host.exit(1, "MaaCore host exited with code 1");
@@ -800,7 +799,7 @@ describe("runs", () => {
       message: "MaaCore host exited with code 1",
     });
     expect(lastEngineEvent()!.engine.phase).toBe("crashed");
-    const device = (await deviceViews())[0]!;
+    const device = deviceViews()[0]!;
     expect(device.status).toBe("connecting");
     expect(device.lastError).toBe("MaaCore host exited with code 1");
     expect((await recorded).history.entries[0]!.status).toBe("failed");
@@ -824,11 +823,11 @@ describe("copilot", () => {
   it("maps the checked assignments to one Copilot task", async () => {
     const { deviceId, host } = await connectedDevice();
     const file = await writeCopilot("1-7.json");
-    const setup = await run(app.setCopilotItems([normalItem(file)]));
+    const setup = await app.setCopilotItems([normalItem(file)]);
     expect(setup.items).toHaveLength(1);
     expect(lastCopilotEvent()!.copilot.items).toHaveLength(1);
     host.requests.length = 0;
-    const snapshot = await run(app.startCopilot(deviceId));
+    const snapshot = await app.startCopilot(deviceId);
     expect(snapshot.planId).toBeUndefined();
     expect(snapshot.status).toBe("running");
     expect(snapshot.tasks.map((task) => task.type)).toEqual(["Copilot"]);
@@ -846,7 +845,7 @@ describe("copilot", () => {
     const view = await addDevice("MuMu");
     expect((await failure(app.startCopilot(view.profile.id))).message).toBe("请先添加作业");
     const file = await writeCopilot("1-7.json");
-    await run(app.setCopilotItems([{ ...normalItem(file), modes: { normal: false, raid: false } }]));
+    await app.setCopilotItems([{ ...normalItem(file), modes: { normal: false, raid: false } }]);
     const error = await failure(app.startCopilot(view.profile.id));
     expect(error.message).toBe("没有选中的作业");
     expect(error.detail).toBe("在作业列表里勾选普通或突袭难度后再开始");
@@ -856,12 +855,10 @@ describe("copilot", () => {
     const view = await addDevice("MuMu");
     const normal = await writeCopilot("1-7.json");
     const sss = await writeCopilot("sss.json");
-    await run(
-      app.setCopilotItems([
-        normalItem(normal),
-        { id: "row-2", copilotId: 2, filename: sss, stage: "sss_1", title: "SSS", kind: "sss", enabled: true },
-      ]),
-    );
+    await app.setCopilotItems([
+      normalItem(normal),
+      { id: "row-2", copilotId: 2, filename: sss, stage: "sss_1", title: "SSS", kind: "sss", enabled: true },
+    ]);
     const error = await failure(app.startCopilot(view.profile.id));
     expect(error.message).toBe("同一批作业不能混合普通关卡、保全派驻和悖论模拟");
     expect(error.detail).toBe("它们从不同的游戏界面开始，请清空列表后分别运行");
@@ -870,11 +867,9 @@ describe("copilot", () => {
   it("refuses a single-run override for an unknown or non-normal assignment", async () => {
     const view = await addDevice("MuMu");
     const sss = await writeCopilot("sss.json");
-    await run(
-      app.setCopilotItems([
-        { id: "row-2", copilotId: 2, filename: sss, stage: "sss_1", title: "SSS", kind: "sss", enabled: true },
-      ]),
-    );
+    await app.setCopilotItems([
+      { id: "row-2", copilotId: 2, filename: sss, stage: "sss_1", title: "SSS", kind: "sss", enabled: true },
+    ]);
     expect((await failure(app.startCopilot(view.profile.id, "missing"))).message).toBe("这份作业已不在列表中");
     const error = await failure(app.startCopilot(view.profile.id, "row-2"));
     expect(error.message).toBe("单作业模式只支持普通关卡作业");
@@ -885,16 +880,16 @@ describe("copilot", () => {
     const source = join(electron.userData, "作业-1-7.json");
     await writeFile(source, JSON.stringify({ stage_name: "1-7" }));
     electron.open = { canceled: false, filePaths: [source] };
-    const first = await run(app.importCopilotFile);
+    const first = await app.importCopilotFile();
     expect(first).toEqual({ filename: join(electron.userData, "copilot", "作业-1-7.json"), name: "作业-1-7" });
     expect(JSON.parse(await readFile(first!.filename, "utf8"))).toEqual({ stage_name: "1-7" });
-    expect((await run(app.importCopilotFile))!.name).toBe("作业-1-7-2");
+    expect((await app.importCopilotFile())!.name).toBe("作业-1-7-2");
     await writeFile(source, "{ not json");
-    const error = await failure(app.importCopilotFile);
+    const error = await failure(app.importCopilotFile());
     expect(error.message).toBe("作业文件不是有效的 JSON");
     expect(error.detail).toBe(source);
     electron.open = { canceled: true, filePaths: [] };
-    expect(await run(app.importCopilotFile)).toBeNull();
+    expect(await app.importCopilotFile()).toBeNull();
   });
 });
 
@@ -905,14 +900,14 @@ describe("copilot", () => {
 describe("shutdown", () => {
   it("stops every started host and releases the adb server", async () => {
     const { host } = await connectedDevice();
-    await run(app.shutdown);
+    await app.shutdown();
     expect(host.stopped).toBe(true);
     expect(adb.releaseCount).toBe(1);
   });
 
   it("is harmless when nothing was started", async () => {
-    await expect(run(app.shutdown)).resolves.toBeUndefined();
-    await expect(run(app.shutdown)).resolves.toBeUndefined();
+    await expect(app.shutdown()).resolves.toBeUndefined();
+    await expect(app.shutdown()).resolves.toBeUndefined();
     expect(adb.releaseCount).toBe(2);
     expect(hosts.instances).toHaveLength(0);
   });

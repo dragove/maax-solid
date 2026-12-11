@@ -1,19 +1,38 @@
-import { app, BrowserWindow, Menu, Notification, Tray, nativeImage, session, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, Notification, Tray, nativeImage, session, shell } from "electron";
 import { closeToTray, setShellSync, shellLocale } from "./app-behavior";
-import { Effect } from "effect";
 import { join } from "node:path";
 import appIcon from "../../build/icon.png?asset";
 import trayIcon from "../../build/tray-icon.png?asset";
 import { attachRendererBootTrace, bootTrace, bootTraceEnabled } from "./boot-trace";
+import { createEventBus, type EventBus } from "./events";
 import { registerIpcHandlers } from "./ipc";
-import { makeRuntime, type AppRuntime } from "./runtime";
 import { primeAdbServer } from "./services/adb";
-import { Application } from "./services/application";
+import { createApplication, type ApplicationApi } from "./services/application";
+import { createCopilotSetup } from "./services/copilot-setup";
+import { createCoreInstaller, type CoreInstallerHost } from "./services/core-installer";
+import { createCoreRegistry } from "./services/core-registry";
+import { createDownloader } from "./services/download";
+import { createOperatorLibrary, type OperatorImageSource } from "./services/operator-library";
+import { createPaths } from "./services/paths";
+import { createPrtsLibrary } from "./services/prts-library";
+import { createResourceUpdater } from "./services/resource-updater";
+import { createRunHistory } from "./services/run-history";
+import { createScheduleStore } from "./services/schedules";
+import { createSettings } from "./services/settings";
+import { createStageCatalogService } from "./services/stage-catalog-service";
+import { createToolData } from "./services/tool-data";
+import { createWorkspace } from "./services/workspace";
 
 const isDevelopment = !app.isPackaged;
 
+/** The main-process graph, built once on ready and torn down by `shutdown`. */
+interface MainServices {
+  readonly application: ApplicationApi;
+  readonly bus: EventBus;
+}
+
 let mainWindow: BrowserWindow | null = null;
-let runtime: AppRuntime | null = null;
+let services: MainServices | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let trayHintShown = false;
@@ -225,19 +244,85 @@ async function createWindow(): Promise<void> {
   bootTrace("window-shown");
 }
 
+/**
+ * Electron capabilities the services take as data, which is what lets every one
+ * of them run in a plain node test. The copy and the button order stay inside
+ * `core-installer`; only the window attachment lives here.
+ */
+const coreInstallerHost: CoreInstallerHost = {
+  // Read once: only a packaged build ignores the MAAX_* download overrides.
+  isPackaged: app.isPackaged,
+  showMessageBox: async (options) => {
+    const window = BrowserWindow.getFocusedWindow();
+    return window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+  },
+};
+
+/** `nativeImage` decoding for `operator-library`; services do not import Electron. */
+const operatorImages: OperatorImageSource = {
+  avatar: (path) => {
+    const image = nativeImage.createFromPath(path);
+    return image.isEmpty() ? undefined : image.resize({ width: 40, height: 40 }).toDataURL();
+  },
+};
+
+/**
+ * The main-process composition root: every service is created once, in
+ * dependency order, and wired by argument. This function *is* the object graph,
+ * so a test can build the same one over a temp directory.
+ *
+ * Building it starts the application's schedule timers, which is why it runs on
+ * ready and after `primeAdbServer`: nothing may own the ADB daemon yet.
+ */
+async function createServices(): Promise<MainServices> {
+  const paths = createPaths(app.getPath("userData"));
+  const bus = createEventBus();
+  const settings = await createSettings({ paths, bus });
+  const registry = await createCoreRegistry({ paths });
+  const downloader = createDownloader();
+  const installer = await createCoreInstaller({
+    paths,
+    registry,
+    settings,
+    bus,
+    downloader,
+    host: coreInstallerHost,
+  });
+  const workspace = await createWorkspace({ paths });
+  const history = await createRunHistory({ paths });
+  const schedules = await createScheduleStore({ paths });
+  const copilotSetup = await createCopilotSetup({ paths });
+  const toolData = await createToolData({ paths, registry, settings });
+  const resourceUpdater = await createResourceUpdater({ paths, downloader });
+  const prts = createPrtsLibrary({ paths });
+  const operators = createOperatorLibrary({ settings, registry, images: operatorImages });
+  const stages = createStageCatalogService({ settings });
+  const application = await createApplication({
+    paths,
+    bus,
+    settings,
+    registry,
+    installer,
+    workspace,
+    history,
+    schedules,
+    copilotSetup,
+    toolData,
+    resourceUpdater,
+    prts,
+    operators,
+    stages,
+  });
+  return { application, bus };
+}
+
 async function shutdown(): Promise<void> {
   if (quitting) return;
   quitting = true;
   try {
-    if (runtime) {
-      await runtime.runPromise(
-        Effect.gen(function* () {
-          const application = yield* Application;
-          yield* application.shutdown;
-        }),
-      );
-      await runtime.dispose();
-    }
+    // Stopping every core host (and releasing the ADB server this app started)
+    // is the whole teardown: there is no runtime left to dispose.
+    await services?.application.shutdown();
   } catch (error) {
     console.error("Failed to shut down cleanly", error);
   } finally {
@@ -268,9 +353,9 @@ if (!hasSingleInstanceLock) {
       // Windows pair its Start Menu "Electron" shortcut with the installed app,
       // and the taskbar then shows that shortcut's Electron icon.
       if (app.isPackaged) app.setAppUserModelId("app.maax.desktop");
-      runtime = makeRuntime();
-      bootTrace("runtime-created");
-      registerIpcHandlers(runtime, () => mainWindow);
+      services = await createServices();
+      bootTrace("services-created");
+      registerIpcHandlers(services.application, () => mainWindow, services.bus);
       bootTrace("ipc-registered");
 
       session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

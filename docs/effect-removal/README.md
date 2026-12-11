@@ -3,6 +3,11 @@
 Decision: drop `effect` entirely — the runtime/service architecture **and** Effect Schema.
 ArkType 3 replaces Effect Schema for every contract that crosses a boundary.
 
+> **Status: complete.** Phases 1-6 landed; no file under `src/` imports
+> `effect` or `@effect/*`, and `package.json` no longer carries an Effect
+> package or a tsgo patch step. This directory is the record of how the
+> removal was done, not live instructions.
+
 This directory is the shared workspace for the migration. Read the file that
 covers your phase before touching code:
 
@@ -109,11 +114,26 @@ Phase 1 baseline: 28 files, 266 tests, all green (`vitest run`, 1.4 s).
 | Phase | State | Evidence |
 | --- | --- | --- |
 | 1. Characterization tests | **done** (commit `test: cover the modules the Effect removal will touch`) | 412 new tests; suite 47 files / 678 tests green; `pnpm check`, `pnpm typecheck`, `pnpm build` green; 5 bugs fixed and covered |
-| 2. Contracts -> ArkType | in progress | arktype 3.0.6 installed as a devDependency |
-| 3. Main services | pending | |
-| 4. Application, IPC, lifecycle | pending | |
-| 5. Renderer | pending | |
-| 6. Toolchain and docs | pending | |
+| 2. Contracts -> ArkType | **done** | `src/shared/schemas.ts` and `src/main/ipc.ts` are ArkType Types, `src/shared/ark.ts` holds the one `configure` call, both sides decode |
+| 3. Main services | **done** | every service is a `createX(deps)` factory; `node:fs/promises` and `node:https` at the edges; typed failures throw `MaaxError` |
+| 4. Application, IPC, lifecycle | **done** | `createServices()` in `src/main/index.ts`; `ipc.ts` wraps each call in `envelope()`; `src/main/runtime.ts` deleted |
+| 5. Renderer | **done** | `src/renderer/src/api/desktop.ts` (`invoke`, `subscribeEvents`, `describeError`); `src/renderer/src/effect/` deleted |
+| 6. Toolchain and docs | **done** | `effect`, `@effect/*` and `scripts/prepare.mjs` gone from `package.json`; README, NOTICE, `docs/architecture.md`, `AGENTS.md` and the skills updated |
+
+Final state: 47 test files / 685 tests green, no `from "effect"` or
+`from "@effect/` import under `src/`, and `out/main/index.js` went from
+1,262,945 to 1,127,006 bytes (-10.8%) now that the Effect runtime is no longer
+bundled.
+
+### Where the code lives now
+
+| Concern | File |
+| --- | --- |
+| Composition root | `createServices()` in `src/main/index.ts` |
+| Contracts | `src/shared/schemas.ts` (ArkType Types) with `src/shared/ark.ts` (`configure`) |
+| IPC edge | `decode(...)` then `envelope(call)` in `src/main/ipc.ts`; `MaaxError` and `describeError` in `src/main/errors.ts` |
+| Renderer bridge | `src/renderer/src/api/desktop.ts` (`invoke`, `subscribeEvents`, `describeError`, `DesktopBridgeError`) |
+| Tests | Vitest over the real service graph; the service suites keep a `failure(promise)` helper for the `MaaxError` path |
 
 ### Bugs phase 1 found and fixed
 

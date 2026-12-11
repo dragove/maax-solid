@@ -12,8 +12,7 @@ import type {
 } from "../../../shared/schemas";
 import { COMMANDS } from "../../../shared/ipc";
 import { matchRecruitment, recruitmentTagLabel, type RecruitmentMatch } from "../../../shared/recruitment";
-import { command, describeError } from "../effect/desktop";
-import { runEffect } from "../effect/solid-effect";
+import { describeError, invoke } from "../api/desktop";
 import { t } from "../i18n/i18n";
 import { Icon } from "../components/ui/Icon";
 import { Segmented } from "../components/ui/Segmented";
@@ -382,7 +381,9 @@ const DepotPanel: Component<{
 
 export const Tools: Component<ToolsProps> = (props) => {
   const [tab, setTab] = createSignal<ToolTab>("recruitment");
-  const recruitment = createMemo(() => runEffect(command(COMMANDS.recruitmentData, undefined)));
+  // Async by construction: Solid keeps the compute pending until the command
+  // lands, so the same <Loading>/<Errored> pair below keeps owning the states.
+  const recruitment = createMemo<RecruitmentData>(() => invoke(COMMANDS.recruitmentData, undefined));
   const toolSnapshot = () => (props.device ? props.data.tools[props.device.profile.id] : undefined);
   const statusLabel = (status: DeviceView["status"]): string => {
     switch (status) {

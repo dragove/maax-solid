@@ -1,7 +1,7 @@
-import { Context, Effect, Layer, Option, Stream } from "effect";
-import { FileSystem } from "effect/FileSystem";
-import * as Headers from "effect/http/Headers";
-import { followRedirects, HttpClient } from "effect/http/HttpClient";
+import { createWriteStream } from "node:fs";
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { pipeline } from "node:stream/promises";
 import { MaaxError, maaxError } from "../errors";
 
 export interface DownloadOptions {
@@ -24,103 +24,173 @@ export interface DownloaderApi {
   /**
    * Stream a URL to disk, reporting progress at most five times per second.
    *
-   * The client behind this must be the Node `http`/`https` backend
-   * (`@effect/platform-node/NodeHttpClient`'s `layerNodeHttp`), not
-   * `FetchHttpClient`. Electron ships an older undici build whose parser
-   * asserts when a large response body ends while the iterator has paused it
-   * for backpressure (`assert(this.paused)` in `Parser.finish`), which crashes
-   * the main process in the middle of a 300 MB core download.
+   * This uses Node's own `http`/`https` client and never the global `fetch`:
+   * Electron ships an older undici build whose parser asserts when a large
+   * response body ends while backpressure has paused it (`assert(this.paused)`
+   * in `Parser.finish`), which crashes the main process in the middle of a
+   * 300 MB core download.
    */
-  readonly download: (
-    url: string,
-    destination: string,
-    options?: DownloadOptions,
-  ) => Effect.Effect<DownloadResult, MaaxError>;
+  readonly download: (url: string, destination: string, options?: DownloadOptions) => Promise<DownloadResult>;
 }
-
-export class Downloader extends Context.Service<Downloader, DownloaderApi>()("maax/Downloader") {}
 
 const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 const PROGRESS_INTERVAL_MS = 200;
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-/** Keep failures that already explain themselves; wrap transport failures. */
-const asFailure =
-  (message: string) =>
-  (cause: unknown): MaaxError =>
-    cause instanceof MaaxError ? cause : maaxError(message, cause);
+type Timer = ReturnType<typeof setTimeout>;
 
-const declaredLength = (headers: Headers.Headers): number =>
-  Number(Option.getOrUndefined(Headers.get(headers, "content-length"))) || 0;
+const declaredLength = (headers: IncomingMessage["headers"]): number => {
+  const value = headers["content-length"];
+  return typeof value === "string" ? Number(value) || 0 : 0;
+};
 
-export const DownloaderLive: Layer.Layer<Downloader, never, FileSystem | HttpClient> = Layer.effect(
-  Downloader,
-  Effect.gen(function* () {
-    const fs = yield* FileSystem;
-    const client = (yield* HttpClient).pipe(followRedirects(MAX_REDIRECTS));
+/** A redirect target is server-controlled, so an unparsable one fails the download. */
+const resolveLocation = (location: string, base: string): string => {
+  try {
+    return new URL(location, base).toString();
+  } catch (cause) {
+    throw maaxError("无法连接下载服务器", cause);
+  }
+};
 
-    const download = (
-      url: string,
-      destination: string,
-      options: DownloadOptions = {},
-    ): Effect.Effect<DownloadResult, MaaxError> => {
-      const label = options.label ?? "file";
-      const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
-      const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+/** One GET; resolves as soon as a response arrives, whatever its status. */
+const requestOnce = (url: string, track: (request: ClientRequest) => void): Promise<IncomingMessage> =>
+  new Promise((resolve, reject) => {
+    let target: URL;
+    try {
+      target = new URL(url);
+    } catch (cause) {
+      reject(maaxError("无法连接下载服务器", cause));
+      return;
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      reject(maaxError("无法连接下载服务器", `不支持的下载协议：${target.protocol}`));
+      return;
+    }
+    const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+    const request = send(target, { method: "GET", headers: { "user-agent": "Maax", connection: "close" } }, resolve);
+    track(request);
+    request.on("error", (cause) => reject(maaxError("无法连接下载服务器", cause)));
+    // `request()` leaves the body unflushed; a GET has none, so this only sends it.
+    request.end();
+  });
 
-      const transfer = Effect.scoped(
-        Effect.gen(function* () {
-          const response = yield* client
-            .get(url, { headers: { "user-agent": "Maax", connection: "close" } })
-            .pipe(Effect.mapError(asFailure("无法连接下载服务器")));
-          if (response.status < 200 || response.status >= 300) {
-            return yield* Effect.fail(maaxError(`HTTP ${response.status} while downloading ${label}`));
-          }
+/**
+ * Stream a URL to disk.
+ *
+ * Failure modes are distinguished by what the caller can act on: a stalled
+ * server (no byte for `idleTimeoutMs`), a request that never finishes
+ * (`timeoutMs`), a rejected status, a truncated body, and a failed write.
+ */
+export const createDownloader = (): DownloaderApi => {
+  const download = async (url: string, destination: string, options: DownloadOptions = {}): Promise<DownloadResult> => {
+    const label = options.label ?? "file";
+    const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-          const declared = declaredLength(response.headers) || options.total || 0;
-          let received = 0;
-          let lastReport = 0;
-          const report = (force: boolean): void => {
-            const now = Date.now();
-            if (!force && now - lastReport <= PROGRESS_INTERVAL_MS) return;
-            lastReport = now;
-            options.onProgress?.(received, declared);
-          };
+    let received = 0;
+    let declared = 0;
+    let lastReport = 0;
+    let failure: MaaxError | undefined;
+    let request: ClientRequest | undefined;
+    let idleTimer: Timer | undefined;
 
-          yield* response.stream.pipe(
-            Stream.tap((chunk) =>
-              Effect.sync(() => {
-                received += chunk.byteLength;
-                report(false);
-              }),
-            ),
-            Stream.timeoutOrElse({
-              duration: idleTimeoutMs,
-              orElse: () =>
-                Stream.fail(maaxError(`下载超时：服务器在 ${Math.round(idleTimeoutMs / 1000)} 秒内没有返回数据`)),
-            }),
-            Stream.run(fs.sink(destination)),
-            Effect.mapError(asFailure("写入下载文件失败")),
-          );
-
-          if (declared > 0 && received < declared) {
-            return yield* Effect.fail(maaxError(`下载不完整：收到 ${received} / ${declared} 字节`));
-          }
-          const total = declared || received;
-          options.onProgress?.(received, total);
-          return { bytes: received, total };
-        }),
-      );
-
-      return transfer.pipe(
-        Effect.timeoutOrElse({
-          duration: timeoutMs,
-          orElse: () => Effect.fail(maaxError(`下载超时：超过 ${Math.round(timeoutMs / 60_000)} 分钟仍未完成`)),
-        }),
-      );
+    const report = (force: boolean): void => {
+      const now = Date.now();
+      if (!force && now - lastReport <= PROGRESS_INTERVAL_MS) return;
+      lastReport = now;
+      options.onProgress?.(received, declared);
     };
 
-    return { download } satisfies DownloaderApi;
-  }),
-);
+    const fail = (error: MaaxError): void => {
+      failure ??= error;
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      idleTimer = undefined;
+      // Destroying the request also destroys the response it produced, which
+      // rejects the pipeline below; `failure` is what the caller sees.
+      request?.destroy();
+    };
+
+    const armIdleTimer = (): void => {
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        fail(maaxError(`下载超时：服务器在 ${Math.round(idleTimeoutMs / 1000)} 秒内没有返回数据`));
+      }, idleTimeoutMs);
+    };
+
+    const totalTimer: Timer = setTimeout(() => {
+      fail(maaxError(`下载超时：超过 ${Math.round(timeoutMs / 60_000)} 分钟仍未完成`));
+    }, timeoutMs);
+
+    const open = async (start: string): Promise<IncomingMessage> => {
+      let current = start;
+      for (let redirects = 0; ; redirects += 1) {
+        const answered = await requestOnce(current, (next) => {
+          request = next;
+          armIdleTimer();
+        });
+        if (failure !== undefined) throw failure;
+        const status = answered.statusCode ?? 0;
+        if (!REDIRECT_STATUSES.has(status)) return answered;
+        const location = answered.headers.location;
+        // Drain the redirect body so the connection closes instead of stalling.
+        answered.resume();
+        if (redirects >= MAX_REDIRECTS) {
+          throw maaxError(`HTTP ${status} while downloading ${label}`, "重定向次数过多");
+        }
+        if (location === undefined) {
+          throw maaxError(`HTTP ${status} while downloading ${label}`, "缺少 Location 响应头");
+        }
+        current = resolveLocation(location, current);
+      }
+    };
+
+    try {
+      const response = await open(url);
+      const status = response.statusCode ?? 0;
+      if (status < 200 || status >= 300) {
+        response.resume();
+        throw maaxError(`HTTP ${status} while downloading ${label}`);
+      }
+
+      declared = declaredLength(response.headers) || options.total || 0;
+      const output = createWriteStream(destination);
+      response.on("data", (chunk: Buffer) => {
+        received += chunk.byteLength;
+        armIdleTimer();
+        report(false);
+      });
+
+      let streamError: unknown;
+      try {
+        await pipeline(response, output);
+      } catch (cause) {
+        streamError = cause;
+      }
+
+      if (failure !== undefined) throw failure;
+      if (declared > 0 && received < declared) {
+        throw maaxError(`下载不完整：收到 ${received} / ${declared} 字节`);
+      }
+      if (streamError !== undefined) {
+        throw streamError instanceof MaaxError ? streamError : maaxError("写入下载文件失败", streamError);
+      }
+
+      // A chunked response declares no length, so the final tick reports what
+      // actually arrived (the old streaming pipeline reported the same total).
+      const total = declared || received;
+      declared = total;
+      report(true);
+      return { bytes: received, total };
+    } catch (error) {
+      throw failure ?? (error instanceof MaaxError ? error : maaxError("无法连接下载服务器", error));
+    } finally {
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      clearTimeout(totalTimer);
+    }
+  };
+
+  return { download };
+};

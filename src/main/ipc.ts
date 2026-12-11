@@ -1,7 +1,6 @@
 import "../shared/ark";
 import { type } from "arktype";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
-import { Effect } from "effect";
 import {
   AppSettingsPatchSchema,
   CopilotItemSchema,
@@ -14,10 +13,9 @@ import {
 } from "../shared/schemas";
 import { COMMANDS, IPC_CHANNELS, WINDOW_ACTIONS, type WindowAction } from "../shared/ipc";
 import { bootTrace } from "./boot-trace";
-import { EventBus } from "./events";
-import { describeError, type MaaxError } from "./errors";
-import type { AppRuntime } from "./runtime";
-import { Application, type ApplicationApi } from "./services/application";
+import { describeError } from "./errors";
+import type { EventBus } from "./events";
+import type { ApplicationApi } from "./services/application";
 
 const RootInputSchema = type({ root: "string >= 1" });
 const DiscoverDevicesInputSchema = type({ "adbPath?": "string" });
@@ -85,16 +83,22 @@ const WindowActionSchema = type.enumerated(...Object.values(WINDOW_ACTIONS));
 
 const decode = <A>(schema: { assert: (data: unknown) => A }, input: unknown): A => schema.assert(input);
 
-export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => BrowserWindow | null): void {
-  const run = async (effect: (app: ApplicationApi) => Effect.Effect<unknown, MaaxError>): Promise<unknown> => {
+/**
+ * The renderer boundary: one IPC channel in, one envelope out.
+ *
+ * Payload validation happens at each call site *before* `envelope`, so a bad
+ * payload rejects the IPC promise (the renderer reports "command: message")
+ * instead of becoming an `ok: false` result. Only what the application does or
+ * throws is wrapped.
+ */
+export function registerIpcHandlers(
+  application: ApplicationApi,
+  getMainWindow: () => BrowserWindow | null,
+  bus: EventBus,
+): void {
+  const envelope = async (call: () => unknown): Promise<unknown> => {
     try {
-      const value = await runtime.runPromise(
-        Effect.gen(function* () {
-          const app = yield* Application;
-          return yield* effect(app);
-        }),
-      );
-      return { ok: true, value };
+      return { ok: true, value: await call() };
     } catch (error) {
       return { ok: false, error: describeError(error) };
     }
@@ -104,13 +108,13 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
     switch (command) {
       case COMMANDS.bootstrap: {
         bootTrace("bootstrap-start");
-        const result = await run((app) => app.bootstrap);
+        const result = await envelope(() => application.bootstrap());
         bootTrace("bootstrap-end");
         return result;
       }
       case COMMANDS.updateSettings: {
         const patch = decode(AppSettingsPatchSchema, payload);
-        return run((app) => app.updateSettings(patch));
+        return envelope(() => application.updateSettings(patch));
       }
       case COMMANDS.pickAndAddCore: {
         const window = getMainWindow();
@@ -128,193 +132,193 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
         if (result.canceled || !result.filePaths[0]) {
           return { ok: true, value: null };
         }
-        return run((app) => app.addCore(result.filePaths[0]!));
+        return envelope(() => application.addCore(result.filePaths[0]!));
       }
       case COMMANDS.addCore: {
         const { root } = decode(RootInputSchema, payload);
-        return run((app) => app.addCore(root));
+        return envelope(() => application.addCore(root));
       }
       case COMMANDS.setActiveCore: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.setActiveCore(coreId));
+        return envelope(() => application.setActiveCore(coreId));
       }
       case COMMANDS.removeCore: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.removeCore(coreId));
+        return envelope(() => application.removeCore(coreId));
       }
       case COMMANDS.refreshCores:
-        return run((app) => app.refreshCores);
+        return envelope(() => application.refreshCores());
       case COMMANDS.downloadCore:
-        return run((app) => app.downloadCore);
+        return envelope(() => application.downloadCore());
       case COMMANDS.checkCoreUpdate:
-        return run((app) => app.checkCoreUpdate);
+        return envelope(() => application.checkCoreUpdate());
       case COMMANDS.repairCore: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.repairCore(coreId));
+        return envelope(() => application.repairCore(coreId));
       }
       case COMMANDS.moveCore: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.moveCore(coreId));
+        return envelope(() => application.moveCore(coreId));
       }
       case COMMANDS.resourceStatus: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.resourceStatus(coreId));
+        return envelope(() => application.resourceStatus(coreId));
       }
       case COMMANDS.checkResourceUpdate: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.checkResourceUpdate(coreId));
+        return envelope(() => application.checkResourceUpdate(coreId));
       }
       case COMMANDS.updateResource: {
         const { coreId } = decode(CoreIdInputSchema, payload);
-        return run((app) => app.updateResource(coreId));
+        return envelope(() => application.updateResource(coreId));
       }
       case COMMANDS.rollbackResource: {
         const { coreId, backupId } = decode(RollbackInputSchema, payload);
-        return run((app) => app.rollbackResource(coreId, backupId));
+        return envelope(() => application.rollbackResource(coreId, backupId));
       }
       case COMMANDS.stageCatalog:
-        return run((app) => app.stageCatalog);
+        return envelope(() => application.stageCatalog());
       case COMMANDS.discoverDevices: {
         const { adbPath } = decode(DiscoverDevicesInputSchema, payload);
-        return run((app) => app.discoverDevices(adbPath ?? ""));
+        return envelope(() => application.discoverDevices(adbPath ?? ""));
       }
       case COMMANDS.addDevice: {
         const draft = decode(DeviceDraftSchema, payload);
-        return run((app) => app.addDevice(draft));
+        return envelope(() => application.addDevice(draft));
       }
       case COMMANDS.updateDevice: {
         const { id, patch } = decode(DeviceUpdateSchema, payload);
-        return run((app) => app.updateDevice(id, patch));
+        return envelope(() => application.updateDevice(id, patch));
       }
       case COMMANDS.removeDevice: {
         const { id } = decode(IdInputSchema, payload);
-        return run((app) => app.removeDevice(id));
+        return envelope(() => application.removeDevice(id));
       }
       case COMMANDS.connectDevice: {
         const { id } = decode(IdInputSchema, payload);
-        return run((app) => app.connectDevice(id));
+        return envelope(() => application.connectDevice(id));
       }
       case COMMANDS.disconnectDevice: {
         const { id } = decode(IdInputSchema, payload);
-        return run((app) => app.disconnectDevice(id));
+        return envelope(() => application.disconnectDevice(id));
       }
       case COMMANDS.screenshotDevice: {
         const { id } = decode(IdInputSchema, payload);
-        return run((app) => app.screenshotDevice(id));
+        return envelope(() => application.screenshotDevice(id));
       }
       case COMMANDS.savePlan: {
         const { plan } = decode(PlanInputSchema, payload);
-        return run((app) => app.savePlan(plan));
+        return envelope(() => application.savePlan(plan));
       }
       case COMMANDS.removePlan: {
         const { id } = decode(IdInputSchema, payload);
-        return run((app) => app.removePlan(id));
+        return envelope(() => application.removePlan(id));
       }
       case COMMANDS.createPlan: {
         const { deviceId, name } = decode(CreatePlanInputSchema, payload);
-        return run((app) => app.createPlan(deviceId, name));
+        return envelope(() => application.createPlan(deviceId, name));
       }
       case COMMANDS.duplicatePlan: {
         const { planId, name } = decode(DuplicatePlanInputSchema, payload);
-        return run((app) => app.duplicatePlan(planId, name));
+        return envelope(() => application.duplicatePlan(planId, name));
       }
       case COMMANDS.renamePlan: {
         const { planId, name } = decode(RenamePlanInputSchema, payload);
-        return run((app) => app.renamePlan(planId, name));
+        return envelope(() => application.renamePlan(planId, name));
       }
       case COMMANDS.importPlan: {
         const { deviceId } = decode(DeviceIdInputSchema, payload);
-        return run((app) => app.importPlan(deviceId));
+        return envelope(() => application.importPlan(deviceId));
       }
       case COMMANDS.exportPlan: {
         const { planId } = decode(PlanIdInputSchema, payload);
-        return run((app) => app.exportPlan(planId));
+        return envelope(() => application.exportPlan(planId));
       }
       case COMMANDS.setActivePlan: {
         const { deviceId, planId } = decode(RunInputSchema, payload);
-        return run((app) => app.setActivePlan(deviceId, planId));
+        return envelope(() => application.setActivePlan(deviceId, planId));
       }
       case COMMANDS.importCopilot:
-        return run((app) => app.importCopilotFile);
+        return envelope(() => application.importCopilotFile());
       case COMMANDS.pickVideo:
-        return run((app) => app.pickVideoFile);
+        return envelope(() => application.pickVideoFile());
       case COMMANDS.resolveCopilot: {
         const { input } = decode(ResolveCopilotInputSchema, payload);
-        return run((app) => app.resolveCopilot(input));
+        return envelope(() => application.resolveCopilot(input));
       }
       case COMMANDS.readCopilotDetail: {
         const { filename } = decode(CopilotDetailInputSchema, payload);
-        return run((app) => app.readCopilotDetail(filename));
+        return envelope(() => application.readCopilotDetail(filename));
       }
       case COMMANDS.searchCopilot: {
         const params = decode(CopilotSearchInputSchema, payload);
-        return run((app) => app.searchCopilot(params));
+        return envelope(() => application.searchCopilot(params));
       }
       case COMMANDS.searchCopilotSets: {
         const params = decode(CopilotSetSearchInputSchema, payload);
-        return run((app) => app.copilotSetSearch(params));
+        return envelope(() => application.copilotSetSearch(params));
       }
       case COMMANDS.copilotSetItems: {
         const { ids } = decode(CopilotSetItemsInputSchema, payload);
-        return run((app) => app.copilotSetItems(ids));
+        return envelope(() => application.copilotSetItems(ids));
       }
       case COMMANDS.searchCopilotLevels: {
         const { query } = decode(QueryInputSchema, payload);
-        return run((app) => app.copilotLevels(query));
+        return envelope(() => application.copilotLevels(query));
       }
       case COMMANDS.updateCopilotOptions: {
         const patch = decode(CopilotOptionsPatchSchema, payload);
-        return run((app) => app.updateCopilotOptions(patch));
+        return envelope(() => application.updateCopilotOptions(patch));
       }
       case COMMANDS.setCopilotItems: {
         const { items } = decode(CopilotItemsInputSchema, payload);
-        return run((app) => app.setCopilotItems(items));
+        return envelope(() => application.setCopilotItems(items));
       }
       case COMMANDS.startCopilot: {
         const { deviceId, itemId } = decode(StartCopilotInputSchema, payload);
-        return run((app) => app.startCopilot(deviceId, itemId));
+        return envelope(() => application.startCopilot(deviceId, itemId));
       }
       case COMMANDS.searchOperators: {
         const { query } = decode(QueryInputSchema, payload);
-        return run((app) => app.copilotOperators(query));
+        return envelope(() => application.copilotOperators(query));
       }
       case COMMANDS.roguelikeOperators: {
         const { theme } = decode(ThemeInputSchema, payload);
-        return run((app) => app.roguelikeOperators(theme));
+        return envelope(() => application.roguelikeOperators(theme));
       }
       case COMMANDS.operatorAvatars: {
         const { ids } = decode(AvatarIdsInputSchema, payload);
-        return run((app) => app.operatorAvatars(ids));
+        return envelope(() => application.operatorAvatars(ids));
       }
       case COMMANDS.startRun: {
         const { deviceId, planId } = decode(RunInputSchema, payload);
-        return run((app) => app.startRun(deviceId, planId));
+        return envelope(() => application.startRun(deviceId, planId));
       }
       case COMMANDS.stopRun: {
         const { deviceId } = decode(StopRunInputSchema, payload);
-        return run((app) => app.stopRun(deviceId));
+        return envelope(() => application.stopRun(deviceId));
       }
       case COMMANDS.runHistory:
-        return run((app) => app.runHistory);
+        return envelope(() => application.runHistory());
       case COMMANDS.clearHistory:
-        return run((app) => app.clearHistory);
+        return envelope(() => application.clearHistory());
       case COMMANDS.saveSchedule: {
         const { schedule } = decode(ScheduleInputSchema, payload);
-        return run((app) => app.saveSchedule(schedule));
+        return envelope(() => application.saveSchedule(schedule));
       }
       case COMMANDS.recruitmentData:
-        return run((app) => app.recruitmentData);
+        return envelope(() => application.recruitmentData());
       case COMMANDS.startTool: {
         const { deviceId, kind } = decode(ToolInputSchema, payload);
-        return run((app) => app.startTool(deviceId, kind));
+        return envelope(() => application.startTool(deviceId, kind));
       }
       case COMMANDS.exportLogs: {
         const { entries } = decode(LogEntriesInputSchema, payload);
-        return run((app) => app.exportLogs(entries));
+        return envelope(() => application.exportLogs(entries));
       }
       case COMMANDS.exportDiagnostics: {
         const { entries } = decode(LogEntriesInputSchema, payload);
-        return run((app) => app.exportDiagnostics(entries));
+        return envelope(() => application.exportDiagnostics(entries));
       }
       default:
         return {
@@ -355,20 +359,14 @@ export function registerIpcHandlers(runtime: AppRuntime, getMainWindow: () => Br
     created.on("unmaximize", pushState);
   });
 
-  void runtime
-    .runPromise(
-      Effect.gen(function* () {
-        const bus = yield* EventBus;
-        bus.on((event) => {
-          for (const window of BrowserWindow.getAllWindows()) {
-            if (!window.isDestroyed()) {
-              window.webContents.send(IPC_CHANNELS.event, event);
-            }
-          }
-        });
-      }),
-    )
-    .catch((error: unknown) => {
-      console.error("Failed to subscribe to application events", error);
-    });
+  // One bus subscription fans every application event out to the live windows.
+  // `bus.on` is synchronous, so the forwarder exists before this returns and no
+  // event emitted during boot can be missed.
+  bus.on((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) {
+        window.webContents.send(IPC_CHANNELS.event, event);
+      }
+    }
+  });
 }

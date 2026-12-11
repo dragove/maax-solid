@@ -1,48 +1,27 @@
-import { Effect } from "effect";
 import { rm, stat } from "node:fs/promises";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppPaths, AppPathsLive, type AppPathInfo } from "./paths";
+import { afterEach, describe, expect, it } from "vitest";
+import { createPaths, type AppPathInfo } from "./paths";
 
-// The layer reads `app.getPath` while `paths.ts` is imported, so the mock has to
-// hand out a real directory before anything else runs.
-const asked = vi.hoisted(() => [] as string[]);
+const created: string[] = [];
 
-vi.mock("electron", async () => {
-  const { mkdtempSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const userData = mkdtempSync(join(tmpdir(), "maax-paths-"));
-  return {
-    app: {
-      getPath: (name: string) => {
-        asked.push(name);
-        return userData;
-      },
-    },
-  };
-});
-
-const run = <A, E>(effect: Effect.Effect<A, E, AppPaths>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(AppPathsLive)));
-
-let base = "";
-
-const info = async (): Promise<AppPathInfo> => {
-  const paths = await run(Effect.service(AppPaths));
-  base = paths.userData;
-  return paths;
+const info = (): AppPathInfo => {
+  const base = mkdtempSync(join(tmpdir(), "maax-paths-"));
+  created.push(base);
+  return createPaths(base);
 };
 
 afterEach(async () => {
-  if (base !== "") await rm(base, { recursive: true, force: true });
+  await Promise.all(created.splice(0).map((base) => rm(base, { recursive: true, force: true })));
 });
 
 describe("app paths", () => {
-  it("derives every path from the Electron userData directory", async () => {
-    const paths = await info();
+  it("derives every path from the userData directory", () => {
+    const paths = info();
+    const base = paths.userData;
 
-    expect(paths.userData).toBe(base);
     expect(paths).toEqual({
       userData: base,
       configDir: join(base, "config"),
@@ -62,14 +41,15 @@ describe("app paths", () => {
     });
   });
 
-  it("reads the userData location once from Electron", async () => {
-    await info();
+  it("is a pure function of the userData path", () => {
+    const base = mkdtempSync(join(tmpdir(), "maax-paths-"));
+    created.push(base);
 
-    expect(asked).toEqual(["userData"]);
+    expect(createPaths(base)).toEqual(createPaths(base));
   });
 
-  it("keeps every JSON store in the config directory", async () => {
-    const paths = await info();
+  it("keeps every JSON store in the config directory", () => {
+    const paths = info();
     const files = [
       paths.coresFile,
       paths.settingsFile,
@@ -84,8 +64,8 @@ describe("app paths", () => {
     expect(new Set(files).size).toBe(files.length);
   });
 
-  it("keeps the writable app directories under userData", async () => {
-    const paths = await info();
+  it("keeps the writable app directories under userData", () => {
+    const paths = info();
     const directories = [
       paths.configDir,
       paths.coresDir,
@@ -96,13 +76,14 @@ describe("app paths", () => {
       paths.copilotDir,
     ];
 
-    for (const directory of directories) expect(dirname(directory)).toBe(base);
+    for (const directory of directories) expect(dirname(directory)).toBe(paths.userData);
   });
 
   it("does not create anything on disk while it is built", async () => {
-    const paths = await info();
+    const base = mkdtempSync(join(tmpdir(), "maax-paths-"));
+    created.push(base);
+    const paths = createPaths(base);
 
     await expect(stat(paths.configDir)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(stat(paths.userData)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

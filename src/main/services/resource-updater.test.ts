@@ -1,25 +1,15 @@
-// The real Node FileSystem layer over a temp directory is the test boundary; the
-// platform package annotates it unstable upstream.
-/* oxlint-disable effecttsgo/unstable-api-usage */
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoreInfo } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
+import { MaaxError } from "../errors";
 import { coreLibraryName } from "../platform";
 import { extractZip } from "../zip";
-import { Downloader, type DownloadOptions, type DownloadResult } from "./download";
-import { AppPaths, type AppPathInfo } from "./paths";
-import { ResourceUpdater, ResourceUpdaterLive, type ResourceUpdaterApi } from "./resource-updater";
-
-vi.mock("electron", async () => {
-  const { tmpdir: systemTemp } = await import("node:os");
-  return { app: { getPath: () => systemTemp(), isPackaged: false } };
-});
+import type { DownloadOptions, DownloadResult } from "./download";
+import type { AppPathInfo } from "./paths";
+import { createResourceUpdater, type ResourceUpdaterApi } from "./resource-updater";
 
 /* -------------------------------------------------------------------------- */
 /* STORED-only zip writer so archives are built byte by byte                   */
@@ -94,8 +84,6 @@ const buildZip = (entries: ReadonlyArray<TestEntry>): Buffer => {
   return Buffer.concat([...locals, centralDirectory, end]);
 };
 
-/* -------------------------------------------------------------------------- */
-
 const LOCAL_STAMP = "2024-01-01 00:00:00.000";
 const REMOTE_STAMP = "2024-01-02 00:00:00.000";
 const BACKUP_ID = "2024-01-02-00-00-00-000";
@@ -159,19 +147,16 @@ let download: FakeDownload;
 let served: string[] = [];
 let fetchCalls: string[] = [];
 let remote: { status: number; body: unknown } = { status: 200, body: undefined };
-let testLayer: Layer.Layer<ResourceUpdater>;
+let updater: ResourceUpdaterApi;
 
-const run = <A, E>(effect: Effect.Effect<A, E, ResourceUpdater>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer)));
-
-const failure = <A>(effect: Effect.Effect<A, MaaxError, ResourceUpdater>): Promise<MaaxError> =>
-  run(Effect.flip(effect));
-
-const updater = <A, E>(use: (api: ResourceUpdaterApi) => Effect.Effect<A, E>): Effect.Effect<A, E, ResourceUpdater> =>
-  Effect.gen(function* () {
-    const api = yield* ResourceUpdater;
-    return yield* use(api);
-  });
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
+};
 
 const makeResourceTree = async (root: string, files: Record<string, string>): Promise<string> => {
   for (const [path, data] of Object.entries(files)) {
@@ -229,19 +214,10 @@ beforeEach(async () => {
       json: async () => remote.body,
     };
   });
-  testLayer = ResourceUpdaterLive.pipe(
-    Layer.provide(
-      Layer.succeed(Downloader, {
-        download: (url, destination, options = {}) =>
-          Effect.tryPromise({
-            try: () => download(url, destination, options),
-            catch: (cause) => maaxError(cause instanceof Error ? cause.message : String(cause)),
-          }),
-      }),
-    ),
-    Layer.provide(Layer.succeed(AppPaths, pathsFor(directory))),
-    Layer.provide(NodeFileSystemLayer),
-  );
+  updater = await createResourceUpdater({
+    paths: pathsFor(directory),
+    downloader: { download: (url, destination, options = {}) => download(url, destination, options) },
+  });
 });
 
 afterEach(async () => {
@@ -255,7 +231,7 @@ describe("resource status", () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
     const core = { ...coreFor(root), resourceStamp: "2020-01-01 00:00:00.000" };
 
-    const status = await run(updater((api) => api.status(core)));
+    const status = await updater.status(core);
 
     expect(status).toEqual({ coreId: core.id, stamp: LOCAL_STAMP, backups: [] });
   });
@@ -264,12 +240,8 @@ describe("resource status", () => {
     const missing = await makeResourceTree(join(directory, "missing"), { "config.json": "{}" });
     const corrupt = await makeResourceTree(join(directory, "corrupt"), { "version.json": "{not json" });
 
-    const [missingStatus, corruptStatus] = await run(
-      Effect.gen(function* () {
-        const api = yield* ResourceUpdater;
-        return [yield* api.status(coreFor(missing)), yield* api.status(coreFor(corrupt))];
-      }),
-    );
+    const missingStatus = await updater.status(coreFor(missing));
+    const corruptStatus = await updater.status(coreFor(corrupt));
 
     expect(missingStatus).toEqual({ coreId: "local:core1", backups: [] });
     expect("stamp" in missingStatus).toBe(false);
@@ -297,7 +269,7 @@ describe("resource status", () => {
     await mkdir(join(backupRoot(core), "broken"), { recursive: true });
     await writeFile(join(backupRoot(core), "broken", "manifest.json"), "{not json");
 
-    const status = await run(updater((api) => api.status(core)));
+    const status = await updater.status(core);
 
     expect(status.backups).toEqual([
       { id: "newer", stamp: LOCAL_STAMP, createdAt: 2000, files: 2, bytes: 7 },
@@ -310,7 +282,7 @@ describe("resource update check", () => {
   it("reports an update when the remote stamp is newer", async () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
 
-    const check = await run(updater((api) => api.check(coreFor(root))));
+    const check = await updater.check(coreFor(root));
 
     expect(check).toEqual({ coreId: "local:core1", local: LOCAL_STAMP, remote: REMOTE_STAMP, available: true });
     expect(fetchCalls[0]).toContain("MaaResource/main/resource/version.json");
@@ -319,7 +291,7 @@ describe("resource update check", () => {
   it("reports no update when the local tree already has the remote stamp", async () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(REMOTE_STAMP) });
 
-    const check = await run(updater((api) => api.check(coreFor(root))));
+    const check = await updater.check(coreFor(root));
 
     expect(check).toEqual({ coreId: "local:core1", local: REMOTE_STAMP, remote: REMOTE_STAMP, available: false });
   });
@@ -327,7 +299,7 @@ describe("resource update check", () => {
   it("treats a tree without a stamp as needing the update", async () => {
     const root = await makeResourceTree(join(directory, "core"), { "config.json": "{}" });
 
-    const check = await run(updater((api) => api.check(coreFor(root))));
+    const check = await updater.check(coreFor(root));
 
     expect(check).toEqual({ coreId: "local:core1", remote: REMOTE_STAMP, available: true });
     expect("local" in check).toBe(false);
@@ -337,7 +309,7 @@ describe("resource update check", () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
     remote = { status: 500, body: {} };
 
-    const error = await failure(updater((api) => api.check(coreFor(root))));
+    const error = await failure(updater.check(coreFor(root)));
 
     expect(error.message).toBe("无法获取远程资源版本");
     expect(error.detail).toContain("HTTP 500");
@@ -347,7 +319,7 @@ describe("resource update check", () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
     remote = { status: 200, body: {} };
 
-    const error = await failure(updater((api) => api.check(coreFor(root))));
+    const error = await failure(updater.check(coreFor(root)));
 
     expect(error.message).toBe("无法获取远程资源版本");
     expect(error.detail).toBe("资源版本文件格式无效");
@@ -364,9 +336,7 @@ describe("resource update apply", () => {
     const core = coreFor(root);
     const progress: Array<[string, number, number]> = [];
 
-    const result = await run(
-      updater((api) => api.apply(core, (phase, received, total) => progress.push([phase, received, total]))),
-    );
+    const result = await updater.apply(core, (phase, received, total) => progress.push([phase, received, total]));
 
     expect(result).toEqual({
       coreId: core.id,
@@ -405,7 +375,7 @@ describe("resource update apply", () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
     const progress: string[] = [];
 
-    await run(updater((api) => api.apply(coreFor(root), (phase) => progress.push(phase))));
+    await updater.apply(coreFor(root), (phase) => progress.push(phase));
 
     // Consecutive repeats are progress ticks inside one phase.
     expect(progress.filter((phase, index) => phase !== progress[index - 1])).toEqual([
@@ -429,7 +399,7 @@ describe("resource update apply", () => {
     });
     const core = coreFor(root);
 
-    const result = await run(updater((api) => api.apply(core, () => undefined)));
+    const result = await updater.apply(core, () => undefined);
 
     expect(result).toEqual({ coreId: core.id, stamp: REMOTE_STAMP, files: 0, bytes: 0 });
     expect(downloads).toEqual([]);
@@ -450,7 +420,7 @@ describe("resource update apply", () => {
       return { bytes: 9, total: 9 };
     };
 
-    const error = await failure(updater((api) => api.apply(core, () => undefined)));
+    const error = await failure(updater.apply(core, () => undefined));
 
     expect(error.message).toBe("解压资源归档失败");
     expect(existsSync(workspaceRoot(BACKUP_ID))).toBe(false);
@@ -468,7 +438,7 @@ describe("resource update apply", () => {
       return { bytes: bytes.length, total: bytes.length };
     };
 
-    const error = await failure(updater((api) => api.apply(core, () => undefined)));
+    const error = await failure(updater.apply(core, () => undefined));
 
     expect(error.message).toBe("资源归档缺少 resource/version.json，可能不是有效的资源包");
     expect(existsSync(workspaceRoot(BACKUP_ID))).toBe(false);
@@ -485,7 +455,7 @@ describe("resource update apply", () => {
       return { bytes: bytes.length, total: bytes.length };
     };
 
-    const error = await failure(updater((api) => api.apply(core, () => undefined)));
+    const error = await failure(updater.apply(core, () => undefined));
 
     expect(error.message).toBe("归档内的资源版本比检查结果旧，请稍后重试");
     expect(error.detail).toBe("2023-12-31 00:00:00.000 < 2024-01-02 00:00:00.000");
@@ -500,7 +470,7 @@ describe("resource update apply", () => {
       throw new Error("连接被重置");
     };
 
-    const error = await failure(updater((api) => api.apply(core, () => undefined)));
+    const error = await failure(updater.apply(core, () => undefined));
 
     expect(error.message).toBe("下载资源归档失败");
     expect(error.detail).toBe("连接被重置");
@@ -518,16 +488,11 @@ describe("resource update apply", () => {
       "2024-01-05 00:00:00.000",
     ];
 
-    const status = await run(
-      Effect.gen(function* () {
-        const api = yield* ResourceUpdater;
-        for (const stamp of stamps) {
-          remote = { status: 200, body: { last_updated: stamp } };
-          yield* api.apply(core, () => undefined);
-        }
-        return yield* api.status(core);
-      }),
-    );
+    for (const stamp of stamps) {
+      remote = { status: 200, body: { last_updated: stamp } };
+      await updater.apply(core, () => undefined);
+    }
+    const status = await updater.status(core);
 
     expect(status.stamp).toBe("2024-01-05 00:00:00.000");
     // Manifests created inside the same millisecond tie on createdAt, so only
@@ -541,7 +506,7 @@ describe("resource update apply", () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
     const core = coreFor(root);
 
-    await run(updater((api) => api.apply(core, () => undefined)));
+    await updater.apply(core, () => undefined);
 
     expect(await readdir(join(directory, "cache", "resource-update"))).toEqual([]);
     // Nothing else leaks into the app cache: the workspace is the only child.
@@ -557,13 +522,11 @@ describe("resource rollback", () => {
       "version.json": versionText(LOCAL_STAMP),
     });
     const core = coreFor(root);
-    await run(updater((api) => api.apply(core, () => undefined)));
+    await updater.apply(core, () => undefined);
     const progress: Array<[string, number, number]> = [];
 
-    const result = await run(
-      updater((api) =>
-        api.rollback(core, BACKUP_ID, (phase, received, total) => progress.push([phase, received, total])),
-      ),
+    const result = await updater.rollback(core, BACKUP_ID, (phase, received, total) =>
+      progress.push([phase, received, total]),
     );
 
     expect(result).toEqual({ coreId: core.id, stamp: LOCAL_STAMP, files: 3, bytes: 0, backupId: BACKUP_ID });
@@ -581,7 +544,7 @@ describe("resource rollback", () => {
   it("refuses a backup id with path separators", async () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
 
-    const error = await failure(updater((api) => api.rollback(coreFor(root), "../other", () => undefined)));
+    const error = await failure(updater.rollback(coreFor(root), "../other", () => undefined));
 
     expect(error.message).toBe("资源备份标识无效");
   });
@@ -589,7 +552,7 @@ describe("resource rollback", () => {
   it("refuses a backup id that escapes the backup directory", async () => {
     const root = await makeResourceTree(join(directory, "core"), { "version.json": versionText(LOCAL_STAMP) });
 
-    const error = await failure(updater((api) => api.rollback(coreFor(root), "..", () => undefined)));
+    const error = await failure(updater.rollback(coreFor(root), "..", () => undefined));
 
     expect(error.message).toBe("资源备份路径无效");
   });
@@ -599,7 +562,7 @@ describe("resource rollback", () => {
     const core = coreFor(root);
     await mkdir(join(backupRoot(core), "missing"), { recursive: true });
 
-    const error = await failure(updater((api) => api.rollback(core, "missing", () => undefined)));
+    const error = await failure(updater.rollback(core, "missing", () => undefined));
 
     expect(error.message).toBe("回滚资源失败");
     expect(error.detail).toBe("资源备份清单缺失或已损坏");

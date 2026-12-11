@@ -1,10 +1,14 @@
-# main-catalogs — characterization notes
+# main-catalogs — characterization + conversion notes
 
 Area: core registry/installer, resource overlay updater, PRTS library and the two
-resource-backed catalogues. Phase 1 deliverable; the code under test still uses
-Effect, so every file keeps one `run()` helper as the only Effect-specific line.
+resource-backed catalogues, plus the downloader and the log/diagnostics export.
 
-## Test files added
+**Status: phase 3 done — none of these modules imports `effect` any more.** The
+phase-1 half of this file describes the code as it was *before* the rewrite (it
+explains why every assertion exists); the "Phase 3" section at the end describes
+what the modules export now and what phase 4 must wire.
+
+## Test files added (phase 1)
 
 | File | Tests | Modules covered |
 | --- | --- | --- |
@@ -288,3 +292,179 @@ and the two assertions in `core-registry.test.ts`.
 - Every `PrtsClient`-backed test issues at most one request: the client enforces a
   750 ms gap between requests and really sleeps, so multi-request tests would be slow
   and timing-dependent.
+
+---
+
+# Phase 3 — Effect removed
+
+Every module under `src/main/services` listed below is now plain TypeScript:
+no `effect`/`@effect/*` import, no `Ref`, no `Layer`, no `Context.Service`.
+Failures are thrown `MaaxError`s; user-facing Chinese text and `bus.emit` order
+are unchanged.
+
+## Exports
+
+| Module | Factory | Construction | API |
+| --- | --- | --- | --- |
+| `core-registry.ts` | `createCoreRegistry({ paths })` | **async** (mkdir `config/`, reads `cores.json`, optional `MAAX_DEV_CORE`) | `list()` **sync** → `CoreInfo[]`, `get(id)` **sync**, `refresh()`, `addLocal(root, source?, managed?)`, `relocate(id, root)`, `remove(id)`, `markVersion(id, version)` → all `Promise` |
+| `download.ts` | `createDownloader()` | sync | `download(url, destination, options?)` → `Promise<DownloadResult>` |
+| `core-installer.ts` | `createCoreInstaller({ paths, registry, settings, bus, downloader, host })` | **async** | `downloadStable()` → `Promise<CoreInfo or null>`, `checkUpdate()`, `repair(core)` |
+| `resource-updater.ts` | `createResourceUpdater({ paths, downloader })` | **async** | `status(core)`, `check(core)`, `apply(core, onProgress)`, `rollback(core, backupId, onProgress)` |
+| `prts-library.ts` | `createPrtsLibrary({ paths })` | sync | `search`, `setSearch`, `setItems`, `levels`, `resolve`, `like` → `Promise`; `detail(filename)` → `Promise<CopilotDetail or null>` |
+| `operator-library.ts` | `createOperatorLibrary({ settings, registry, images })` | sync | `search(query)`, `roguelike(theme)`, `knownNames()` → `Promise`; `avatars(ids)` **sync** → `ReadonlyArray<OperatorAvatar>` |
+| `stage-catalog.ts` | — | — | `decodeStageActivity(raw): StageActivityData` **throws** `MaaxError` (was an `Effect`) |
+| `stage-catalog-service.ts` | `createStageCatalogService({ settings })` | sync | `catalog()` → `Promise<StageCatalog>` |
+| `log-export.ts` | — (plain functions) | — | `exportLogs(entries, appVersion, dialogs)`, `exportDiagnostics(snapshot, dialogs)` → `Promise<string or null>`; the pure helpers are unchanged |
+
+`core-release.ts` (only consumer: the installer) was converted too:
+`CoreReleaseSchema` is an ArkType `type(...)` and `CoreRelease` is
+`typeof CoreReleaseSchema.infer`. It was the last effect-carrying file in this
+dependency set and no other area owned it.
+## Deviations from the phase-3 signature list, and why
+
+1. **`createPrtsLibrary`, `createOperatorLibrary` and `createStageCatalogService`
+   are synchronous.** They build a client/handle and nothing else, so returning a
+   promise would be a fake wait. `await` on the result still yields the API and
+   `Promise.all([...])` accepts it, so phase 4 may keep writing `await` if it
+   prefers a uniform composition root.
+2. **Electron capabilities are injected, not imported.** No service in this area
+   imports `electron`; the application layer passes them in:
+   - `core-installer` takes `host: { isPackaged: boolean; showMessageBox(options): Promise<{ response: number }> }`.
+     `showMessageBox` receives the exact options object the old code passed to
+     `dialog.showMessageBox` (`type: "question"`, `buttons: ["下载并安装", "取消"]`,
+     `defaultId: 0`, `cancelId: 1`, title/message/detail), so the dialog copy and
+     its tests stay inside the installer.
+   - `operator-library` takes `images: { avatar(path: string): string | undefined }`,
+     which replaces `nativeImage.createFromPath(path).resize({ width: 40, height: 40 }).toDataURL()`
+     and returns `undefined` where the old code checked `image.isEmpty()`.
+   - `log-export` takes `dialogs: { saveFile(request), pickDirectory(request) }`.
+3. **`settings` is `SettingsApi` from `settings.ts`** in the installer, the
+   operator library and the stage catalogue. Only its **synchronous** `get()` is
+   called, so the object that `createSettings(...)` returns (main-stores) is
+   passed straight through; nothing here writes settings.
+
+### The adapters phase 4 needs (application layer)
+
+```ts
+const logExportDialogs: LogExportDialogs = {
+  saveFile: async (options) => {
+    const window = BrowserWindow.getFocusedWindow();
+    const picked = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+    return picked.canceled || picked.filePath === undefined ? null : picked.filePath;
+  },
+  pickDirectory: async (options) => {
+    const window = BrowserWindow.getFocusedWindow();
+    const properties = ["openDirectory", "createDirectory"] as const;
+    const picked = window
+      ? await dialog.showOpenDialog(window, { ...options, properties: [...properties] })
+      : await dialog.showOpenDialog({ ...options, properties: [...properties] });
+    return picked.canceled ? null : (picked.filePaths[0] ?? null);
+  },
+};
+
+const coreInstallerHost: CoreInstallerHost = {
+  isPackaged: app.isPackaged,
+  showMessageBox: async (options) => {
+    const window = BrowserWindow.getFocusedWindow();
+    return window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+  },
+};
+
+const operatorImages: OperatorImageSource = {
+  avatar: (path) => {
+    const image = nativeImage.createFromPath(path);
+    return image.isEmpty() ? undefined : image.resize({ width: 40, height: 40 }).toDataURL();
+  },
+};
+```
+
+Call sites in `application.ts` that need the extra argument:
+`writeLogs(entries, app.getVersion())` becomes
+`writeLogs(entries, app.getVersion(), logExportDialogs)`, and
+`writeDiagnostics(snapshot)` becomes `writeDiagnostics(snapshot, logExportDialogs)`.
+## The download rewrite (the only Stream in the repo)
+
+`node:https` for `https:`, `node:http` for `http:` (the loopback tests and the
+`MAAX_*_URL` development overrides need the latter), `createWriteStream` plus
+`pipeline` from `node:stream/promises`, an idle timer re-armed on every `data`
+chunk, one total timer, and `request.destroy()` on failure. **Still no global
+`fetch`** on this path (Electron's undici asserts when a paused body finishes);
+the comments that explain it are kept in the module.
+
+Deliberate differences, both in paths that had no test before:
+
+- The idle clock starts when the request is created, not when the body starts
+  streaming, so a server that accepts the connection and never sends headers now
+  fails with 下载超时 (2 min default) instead of waiting for the total timeout
+  (1 h).
+- A body cut short by the server now reports 下载不完整 (`收到 X / Y 字节`);
+  before, the premature close surfaced as the stream error 写入下载文件失败.
+- New **detail** strings only (never the user-visible message): a redirect loop
+  adds `重定向次数过多`, a redirect without `Location` adds `缺少 Location 响应头`,
+  an unsupported protocol adds `不支持的下载协议：<protocol>` — all under the
+  existing 无法连接下载服务器.
+
+Covered by the loopback tests: redirect + progress, 404, 503, truncated body,
+malformed `Location`, idle timeout (6 cases).
+
+## Invariants preserved
+
+Everything under "Invariants the rewrite must preserve" above, plus:
+
+- **No user-visible message changed**: 目录为空, 这个目录不是有效的 MaaCore 安装,
+  核心不存在, 移动后的目录不是有效的 MaaCore 安装, 核心目录不在 MaaX 的管理范围内,
+  只能修复由 MaaX 下载安装的核心, 这个核心版本不是当前稳定版，无法自动修复,
+  下载 MaaCore 失败, 解压 MaaCore 失败, 找不到解压后的 MaaCore,
+  无法获取 MaaCore 版本信息, MaaCore 版本信息格式无效, 这个版本没有 … 的压缩包,
+  下载资源归档失败, 解压资源归档失败, 资源归档缺少 resource/version.json，可能不是有效的资源包,
+  归档内的资源版本比检查结果旧，请稍后重试, 资源备份标识无效, 资源备份路径无效,
+  回滚资源失败, 无法获取远程资源版本, 无法获取 PRTS 关卡数据, 作业搜索失败,
+  无法读取干员数据, 没有可用的核心，无法读取干员数据, 活动关卡获取失败, the two
+  permanent-only warnings, and 打开保存对话框失败 / 打开目录对话框失败 /
+  写入日志文件失败 / 写入诊断包失败.
+- **Event order** is still emitted synchronously in the same sequence
+  (metadata → downloading → extracting → installing → done; the resource updater
+  never emits `done`).
+- **Cleanup on failure now uses real `try/finally`**: a thrown `MaaxError` unwinds
+  the function, unlike a typed Effect failure, so the phase-1 staging-workspace
+  bug (`.install-*` / `core-repair-*` left on disk) cannot come back.
+- **Registry reads stay synchronous** and `list()` returns the live catalogue, so
+  callers must not sort or splice it (every internal update already copies).
+- `resource-updater` still reads the stamp from `resource/version.json` (never
+  from `CoreInfo.resourceStamp`), still writes the overlay through
+  `resource-overlay.ts` (`.partial` + rename) and still keeps three backups.
+- The two overlay helpers are typed through `Awaited<ReturnType<typeof …>>`
+  instead of importing their result types, so no cast and no `any` was added.
+
+## Test harness after the conversion
+
+- No `run()`/layer plumbing: each file builds the real objects in `beforeEach`
+  (`createCoreRegistry`, `createCoreInstaller`, ...) over
+  `mkdtemp(join(tmpdir(), "maax-"))`, removed in `afterEach`.
+- `vi.mock("electron")` is gone from every file in this area; the installer,
+  operator-library and log-export tests inject the fakes described above.
+  `electron.dialogs` in `core-installer.test.ts` now feeds `host.showMessageBox`,
+  and `electron.imageRequests` became a plain `imageRequests` array in
+  `operator-library.test.ts` — the assertions themselves (3 decode attempts, 1
+  after the cache hit) are unchanged.
+- `core-installer.test.ts` builds the **real** `createSettings({ paths, bus })`.
+  `operator-library.test.ts` and `stage-catalog-service.test.ts` move the
+  selection/locale/client, so they use a four-line fake with `get()`/`update()`
+  mirroring `settings.ts` (including "`activeCoreId: null` deletes the key").
+- Every "typed error" test goes through one `failure(promise)` helper that throws
+  if the call did not fail with a `MaaxError` (no casts).
+- Counts: core-registry 22, core-installer 23, download 6 (+2: 404 and truncated
+  body), resource-updater 22, prts-library 17, operator-library 15,
+  stage-catalog-service 10, log-export 11 (+5: export/diagnostics writes,
+  cancellations, a failing save dialog, no-overwrite). **126 tests** in this area,
+  all green.
+
+## Still untested (unchanged from phase 1, plus)
+
+- `core-installer`: the `cp` branch (`root === extracted`), the
+  unsupported-platform messages, and repair's inner restore path — same reasons
+  as phase 1.
+- `download`: a write-stream failure (`ENOSPC`) and the total (1 h) timeout; both
+  need fault injection the loopback server cannot produce.
+- `log-export`: only the save-dialog failure is covered; a failing directory
+  dialog and an unwritable target directory are not.

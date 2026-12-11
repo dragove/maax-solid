@@ -1,42 +1,24 @@
-// The real Node FileSystem layer over a temp directory is the test boundary; the
-// platform package annotates it unstable upstream.
-/* oxlint-disable effecttsgo/unstable-api-usage */
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoreInfo, MaaxEvent } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
-import { EventBus, EventBusLive } from "../events";
+import { MaaxError } from "../errors";
+import { createEventBus } from "../events";
 import { coreLibraryName } from "../platform";
-import { CoreRegistry, CoreRegistryLive } from "./core-registry";
-import { CoreInstaller, CoreInstallerLive, type CoreInstallerApi } from "./core-installer";
+import { createCoreInstaller, type CoreInstallerApi, type MessageBoxRequest } from "./core-installer";
+import { createCoreRegistry, type CoreRegistryApi } from "./core-registry";
 import { platformSuffixFor } from "./core-release";
-import { Downloader, type DownloadOptions, type DownloadResult } from "./download";
-import { AppPaths, type AppPathInfo } from "./paths";
-import { Settings, SettingsLive } from "./settings";
+import type { DownloadOptions, DownloadResult } from "./download";
+import type { AppPathInfo } from "./paths";
+import { createSettings, type SettingsApi } from "./settings";
 
-const electron = vi.hoisted(() => ({
-  dialogs: [] as Array<Record<string, unknown>>,
+/** The confirmation dialog, as the application layer supplies it. */
+const electron = {
+  dialogs: [] as MessageBoxRequest[],
   response: 0,
-}));
-
-vi.mock("electron", async () => {
-  const { tmpdir: systemTemp } = await import("node:os");
-  return {
-    app: { getPath: () => systemTemp(), isPackaged: false, getLocale: () => "zh-CN" },
-    BrowserWindow: { getFocusedWindow: () => undefined },
-    dialog: {
-      showMessageBox: async (options: Record<string, unknown>) => {
-        electron.dialogs.push(options);
-        return { response: electron.response, checkboxChecked: false };
-      },
-    },
-  };
-});
+};
 
 /* -------------------------------------------------------------------------- */
 /* STORED-only zip writer so archives are built byte by byte                   */
@@ -111,8 +93,6 @@ const buildZip = (entries: ReadonlyArray<TestEntry>): Buffer => {
   return Buffer.concat([...locals, centralDirectory, end]);
 };
 
-/* -------------------------------------------------------------------------- */
-
 const STAMP = "2024-01-02 03:04:05.000";
 const RELEASE_VERSION = "v5.2.0";
 const ARCHIVE_ROOT = `MAA-${RELEASE_VERSION}-linux-x86_64`;
@@ -173,16 +153,21 @@ type FakeDownload = (url: string, destination: string, options: DownloadOptions)
 let directory = "";
 let downloads: DownloadRequest[] = [];
 let download: FakeDownload;
-let response: { status: number; body: unknown } = { status: 200, body: undefined };
+let release: { status: number; body: unknown } = { status: 200, body: undefined };
 let fetchCalls: string[] = [];
-let testLayer: Layer.Layer<Deps>;
+let settings: SettingsApi;
+let bus: ReturnType<typeof createEventBus>;
+let registry: CoreRegistryApi;
+let installer: CoreInstallerApi;
 
-type Deps = CoreInstaller | CoreRegistry | Settings | EventBus;
-
-const run = <A, E>(effect: Effect.Effect<A, E, Deps>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer)));
-
-const failure = <A>(effect: Effect.Effect<A, MaaxError, Deps>): Promise<MaaxError> => run(Effect.flip(effect));
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
+};
 
 interface Collected<A> {
   readonly value: A;
@@ -190,17 +175,15 @@ interface Collected<A> {
 }
 
 /** Run one installer call while recording every event it publishes. */
-const collect = <A>(
-  use: (installer: CoreInstallerApi) => Effect.Effect<A, MaaxError, CoreRegistry | Settings>,
-): Effect.Effect<Collected<A>, MaaxError, Deps> =>
-  Effect.gen(function* () {
-    const installer = yield* CoreInstaller;
-    const bus = yield* EventBus;
-    const events: MaaxEvent[] = [];
-    const off = bus.on((event) => events.push(event));
-    const value = yield* use(installer).pipe(Effect.ensuring(Effect.sync(off)));
-    return { value, events };
-  });
+const collect = async <A>(use: (api: CoreInstallerApi) => Promise<A>): Promise<Collected<A>> => {
+  const recorded: MaaxEvent[] = [];
+  const off = bus.on((event) => recorded.push(event));
+  try {
+    return { value: await use(installer), events: recorded };
+  } finally {
+    off();
+  }
+};
 
 const progressOf = (events: ReadonlyArray<MaaxEvent>) =>
   events.flatMap((event) => (event._tag === "download-progress" ? [event] : []));
@@ -208,21 +191,7 @@ const progressOf = (events: ReadonlyArray<MaaxEvent>) =>
 const phasesOf = (events: ReadonlyArray<MaaxEvent>): ReadonlyArray<string> =>
   progressOf(events).map((event) => event.phase);
 
-const registryList = (): Promise<ReadonlyArray<CoreInfo>> =>
-  run(
-    Effect.gen(function* () {
-      const registry = yield* CoreRegistry;
-      return yield* registry.list;
-    }),
-  );
-
-const addCore = async (root: string, managed = false): Promise<CoreInfo> =>
-  await run(
-    Effect.gen(function* () {
-      const registry = yield* CoreRegistry;
-      return yield* registry.addLocal(root, "download", managed);
-    }),
-  );
+const addCore = (root: string, managed = false): Promise<CoreInfo> => registry.addLocal(root, "download", managed);
 
 const makeCore = async (root: string, marker = "old"): Promise<string> => {
   await mkdir(join(root, "resource"), { recursive: true });
@@ -245,7 +214,7 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "maax-"));
   downloads = [];
   fetchCalls = [];
-  response = { status: 200, body: releaseBody() };
+  release = { status: 200, body: releaseBody() };
   electron.dialogs.length = 0;
   electron.response = 0;
   download = async (url, destination, options) => {
@@ -257,29 +226,30 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (url: string | URL) => {
     fetchCalls.push(String(url));
     return {
-      ok: response.status >= 200 && response.status < 300,
-      status: response.status,
-      json: async () => response.body,
+      ok: release.status >= 200 && release.status < 300,
+      status: release.status,
+      json: async () => release.body,
     };
   });
-  testLayer = CoreInstallerLive.pipe(
-    Layer.provideMerge(CoreRegistryLive),
-    Layer.provideMerge(SettingsLive),
-    Layer.provideMerge(EventBusLive),
-    Layer.provide(
-      Layer.succeed(Downloader, {
-        download: (url, destination, options = {}) =>
-          // The real Downloader reports transport failures as a MaaxError whose
-          // message is the underlying reason.
-          Effect.tryPromise({
-            try: () => download(url, destination, options),
-            catch: (cause) => maaxError(cause instanceof Error ? cause.message : String(cause)),
-          }),
-      }),
-    ),
-    Layer.provide(Layer.succeed(AppPaths, pathsFor(directory))),
-    Layer.provide(NodeFileSystemLayer),
-  );
+
+  const paths = pathsFor(directory);
+  bus = createEventBus();
+  settings = await createSettings({ paths, bus });
+  registry = await createCoreRegistry({ paths });
+  installer = await createCoreInstaller({
+    paths,
+    registry,
+    settings,
+    bus,
+    downloader: { download: (url, destination, options = {}) => download(url, destination, options) },
+    host: {
+      isPackaged: false,
+      showMessageBox: async (options) => {
+        electron.dialogs.push(options);
+        return { response: electron.response };
+      },
+    },
+  });
 });
 
 afterEach(async () => {
@@ -290,7 +260,7 @@ afterEach(async () => {
 
 describe.skipIf(SUFFIX === "")("core installer download", () => {
   it("downloads, extracts and registers a core", async () => {
-    const { value: core, events } = await run(collect((installer) => installer.downloadStable));
+    const { value: core, events } = await collect((api) => api.downloadStable());
 
     expect(core).toMatchObject({
       version: RELEASE_VERSION,
@@ -308,12 +278,12 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
       STAMP,
     );
     expect(events.length).toBeGreaterThan(0);
-    expect(await registryList()).toEqual([core]);
+    expect(registry.list()).toEqual([core]);
     expect(JSON.parse(await readFile(join(directory, "config", "cores.json"), "utf8"))).toEqual([core]);
   });
 
   it("fetches the release metadata once and downloads the platform asset it names", async () => {
-    await run(collect((installer) => installer.downloadStable));
+    await collect((api) => api.downloadStable());
 
     expect(fetchCalls).toHaveLength(1);
     expect(fetchCalls[0]).toContain("version/stable.json");
@@ -326,7 +296,7 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
   });
 
   it("reports progress phases in order and ends with done", async () => {
-    const { events } = await run(collect((installer) => installer.downloadStable));
+    const { events } = await collect((api) => api.downloadStable());
 
     expect(phasesOf(events)).toEqual(["metadata", "downloading", "downloading", "extracting", "installing", "done"]);
     const progress = progressOf(events);
@@ -335,7 +305,7 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
   });
 
   it("removes the staging workspace after a successful install", async () => {
-    await run(collect((installer) => installer.downloadStable));
+    await collect((api) => api.downloadStable());
 
     expect(await workspaces(join(directory, "cores"), ".install-")).toEqual([]);
     expect(existsSync(downloads[0]?.destination ?? "")).toBe(false);
@@ -344,20 +314,20 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
   it("returns null and downloads nothing when the confirmation dialog is cancelled", async () => {
     electron.response = 1;
 
-    const { value: core, events } = await run(collect((installer) => installer.downloadStable));
+    const { value: core, events } = await collect((api) => api.downloadStable());
 
     expect(electron.dialogs).toHaveLength(1);
     expect(core).toBeNull();
     expect(downloads).toEqual([]);
     expect(phasesOf(events)).toEqual(["metadata"]);
-    expect(await registryList()).toEqual([]);
+    expect(registry.list()).toEqual([]);
     expect(existsSync(join(directory, "cores"))).toBe(false);
   });
 
   it("asks for confirmation with the version, size and source", async () => {
     electron.response = 1;
 
-    await run(collect((installer) => installer.downloadStable));
+    await collect((api) => api.downloadStable());
 
     expect(electron.dialogs[0]).toMatchObject({
       title: "下载 MaaCore",
@@ -372,7 +342,7 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
   it("skips the download when the target directory already holds a core", async () => {
     const target = await makeCore(join(directory, "cores", RELEASE_VERSION), "already");
 
-    const { value: core, events } = await run(collect((installer) => installer.downloadStable));
+    const { value: core, events } = await collect((api) => api.downloadStable());
 
     expect(downloads).toEqual([]);
     expect(core).toMatchObject({ root: target, status: "ready", managed: true });
@@ -385,7 +355,7 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
     await mkdir(join(directory, "cores", RELEASE_VERSION), { recursive: true });
     await writeFile(join(directory, "cores", RELEASE_VERSION, "stale.txt"), "stale");
 
-    const { value: core } = await run(collect((installer) => installer.downloadStable));
+    const { value: core } = await collect((api) => api.downloadStable());
 
     expect(core?.status).toBe("ready");
     expect(existsSync(join(directory, "cores", RELEASE_VERSION, "stale.txt"))).toBe(false);
@@ -398,13 +368,13 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
       throw new Error("网络中断");
     };
 
-    const error = await failure(collect((installer) => installer.downloadStable));
+    const error = await failure(collect((api) => api.downloadStable()));
 
     expect(error.message).toBe("下载 MaaCore 失败");
     expect(error.detail).toBe("网络中断");
     expect(existsSync(join(directory, "cores", RELEASE_VERSION))).toBe(false);
     expect(await workspaces(join(directory, "cores"), ".install-")).toEqual([]);
-    expect(await registryList()).toEqual([]);
+    expect(registry.list()).toEqual([]);
   });
 
   it("reports a corrupt archive and leaves no half-installed core", async () => {
@@ -413,12 +383,12 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
       return await writeArchive(destination, Buffer.from("this is not a zip archive"));
     };
 
-    const error = await failure(collect((installer) => installer.downloadStable));
+    const error = await failure(collect((api) => api.downloadStable()));
 
     expect(error.message).toBe("解压 MaaCore 失败");
     expect(existsSync(join(directory, "cores", RELEASE_VERSION))).toBe(false);
     expect(await workspaces(join(directory, "cores"), ".install-")).toEqual([]);
-    expect(await registryList()).toEqual([]);
+    expect(registry.list()).toEqual([]);
   });
 
   it("reports an archive that does not contain a core", async () => {
@@ -427,16 +397,16 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
       return await writeArchive(destination, buildZip([{ name: "readme.txt", data: "nothing here" }]));
     };
 
-    const error = await failure(collect((installer) => installer.downloadStable));
+    const error = await failure(collect((api) => api.downloadStable()));
 
     expect(error.message).toBe("找不到解压后的 MaaCore");
     expect(error.detail).toContain(coreLibraryName());
     expect(existsSync(join(directory, "cores", RELEASE_VERSION))).toBe(false);
-    expect(await registryList()).toEqual([]);
+    expect(registry.list()).toEqual([]);
   });
 
   it("reports a release without an archive for this platform", async () => {
-    response = {
+    release = {
       status: 200,
       body: {
         version: RELEASE_VERSION,
@@ -444,7 +414,7 @@ describe.skipIf(SUFFIX === "")("core installer download", () => {
       },
     };
 
-    const error = await failure(collect((installer) => installer.downloadStable));
+    const error = await failure(collect((api) => api.downloadStable()));
 
     expect(error.message).toBe(`这个版本没有 ${SUFFIX} 的压缩包`);
     expect(downloads).toEqual([]);
@@ -455,12 +425,7 @@ describe.skipIf(SUFFIX === "")("core installer update check", () => {
   it("reports an available update with size and publication date", async () => {
     await addCore(await makeCore(join(directory, "cores", "MAA-v5.1.0")));
 
-    const check = await run(
-      Effect.gen(function* () {
-        const installer = yield* CoreInstaller;
-        return yield* installer.checkUpdate;
-      }),
-    );
+    const check = await installer.checkUpdate();
 
     expect(check).toEqual({
       current: "v5.1.0",
@@ -474,12 +439,7 @@ describe.skipIf(SUFFIX === "")("core installer update check", () => {
   it("reports no update when the active core is the published version", async () => {
     await addCore(await makeCore(join(directory, "cores", "MAA-v5.2.0")));
 
-    const check = await run(
-      Effect.gen(function* () {
-        const installer = yield* CoreInstaller;
-        return yield* installer.checkUpdate;
-      }),
-    );
+    const check = await installer.checkUpdate();
 
     expect(check).toEqual({
       current: RELEASE_VERSION,
@@ -491,12 +451,7 @@ describe.skipIf(SUFFIX === "")("core installer update check", () => {
   });
 
   it("omits current when no core is installed and still offers the download", async () => {
-    const check = await run(
-      Effect.gen(function* () {
-        const installer = yield* CoreInstaller;
-        return yield* installer.checkUpdate;
-      }),
-    );
+    const check = await installer.checkUpdate();
 
     expect(check).toEqual({
       latest: RELEASE_VERSION,
@@ -508,28 +463,18 @@ describe.skipIf(SUFFIX === "")("core installer update check", () => {
   });
 
   it("reports an unreachable release server", async () => {
-    response = { status: 500, body: {} };
+    release = { status: 500, body: {} };
 
-    const error = await failure(
-      Effect.gen(function* () {
-        const installer = yield* CoreInstaller;
-        return yield* installer.checkUpdate;
-      }),
-    );
+    const error = await failure(installer.checkUpdate());
 
     expect(error.message).toBe("无法获取 MaaCore 版本信息");
     expect(error.detail).toContain("HTTP 500");
   });
 
   it("reports malformed release metadata", async () => {
-    response = { status: 200, body: { version: 7 } };
+    release = { status: 200, body: { version: 7 } };
 
-    const error = await failure(
-      Effect.gen(function* () {
-        const installer = yield* CoreInstaller;
-        return yield* installer.checkUpdate;
-      }),
-    );
+    const error = await failure(installer.checkUpdate());
 
     expect(error.message).toBe("MaaCore 版本信息格式无效");
   });
@@ -541,7 +486,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
     await writeFile(join(root, "old-file.txt"), "old");
     const core = await addCore(root, true);
 
-    const { value: repaired, events } = await run(collect((installer) => installer.repair(core)));
+    const { value: repaired, events } = await collect((api) => api.repair(core));
 
     expect(repaired).toMatchObject({ id: core.id, root, status: "ready", managed: true });
     expect(await readFile(join(root, coreLibraryName()), "utf8")).toBe("native");
@@ -549,7 +494,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
     expect(await workspaces(join(directory, "cores"), "MAA-v5.2.0.repair-")).toEqual([]);
     expect(await workspaces(join(directory, "cache"), "core-repair-")).toEqual([]);
     expect(phasesOf(events)).toEqual(["metadata", "downloading", "downloading", "extracting", "installing", "done"]);
-    expect(await registryList()).toMatchObject([{ id: core.id, status: "ready" }]);
+    expect(registry.list()).toMatchObject([{ id: core.id, status: "ready" }]);
   });
 
   it("leaves the previous tree untouched when the archive cannot be extracted", async () => {
@@ -560,7 +505,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
       return await writeArchive(destination, Buffer.from("not an archive"));
     };
 
-    const error = await failure(collect((installer) => installer.repair(core)));
+    const error = await failure(collect((api) => api.repair(core)));
 
     expect(error.message).toBe("解压 MaaCore 失败");
     expect(await readFile(join(root, coreLibraryName()), "utf8")).toBe("old-native");
@@ -577,7 +522,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
       return await writeArchive(destination, buildZip([{ name: "readme.txt", data: "nothing" }]));
     };
 
-    const error = await failure(collect((installer) => installer.repair(core)));
+    const error = await failure(collect((api) => api.repair(core)));
 
     expect(error.message).toBe("找不到解压后的 MaaCore");
     expect(await readFile(join(root, coreLibraryName()), "utf8")).toBe("old-native");
@@ -587,7 +532,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
     const root = await makeCore(join(directory, "imported"));
     const core = await addCore(root, false);
 
-    const error = await failure(collect((installer) => installer.repair(core)));
+    const error = await failure(collect((api) => api.repair(core)));
 
     expect(error.message).toBe("只能修复由 MaaX 下载安装的核心");
     expect(downloads).toEqual([]);
@@ -597,7 +542,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
     const root = await makeCore(join(directory, "elsewhere"));
     const core = await addCore(root, true);
 
-    const error = await failure(collect((installer) => installer.repair(core)));
+    const error = await failure(collect((api) => api.repair(core)));
 
     expect(error.message).toBe("核心目录不在 MaaX 的管理范围内");
     expect(error.detail).toBe(root);
@@ -607,7 +552,7 @@ describe.skipIf(SUFFIX === "")("core installer repair", () => {
     const root = await makeCore(join(directory, "cores", "MAA-v5.1.0"), "old-native");
     const core = await addCore(root, true);
 
-    const error = await failure(collect((installer) => installer.repair(core)));
+    const error = await failure(collect((api) => api.repair(core)));
 
     expect(error.message).toBe("这个核心版本不是当前稳定版，无法自动修复");
     expect(error.detail).toContain(RELEASE_VERSION);

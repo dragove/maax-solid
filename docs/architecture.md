@@ -10,10 +10,10 @@ built around one rule: **the UI and the native core never share a process**.
 │ Renderer (sandboxed, contextIsolation, no Node)             │
 │ Solid 2 · one global stylesheet · dialogs, toasts, controls │
 └───────────────▲─────────────────────────────────────────────┘
-                │ typed IPC (Effect Schema, one command channel + one event channel)
+                │ typed IPC (ArkType, one command channel + one event channel)
 ┌───────────────┴─────────────────────────────────────────────┐
 │ Main process (Electron)                                     │
-│ Effect ManagedRuntime · settings/workspace · core registry  │
+│ Service factories · settings/workspace · core registry      │
 │ download manager · device sessions · run orchestration      │
 └───────────────▲─────────────────────────────────────────────┘
                 │ MessagePort protocol (requests + batched callbacks)
@@ -126,24 +126,37 @@ process while their sessions and runs remain independent.
 
 ## Main-process services
 
-| Service | Responsibility |
-| --- | --- |
-| `AppPaths` | All userData/config/core/log paths in one place |
-| `Settings` | Schema-validated preferences, atomic JSON writes |
-| `Workspace` | Devices and task plans, atomic JSON writes |
-| `CoreRegistry` | Installed/imported cores, validation, active version |
-| `CoreInstaller` | Official release metadata, confirmed download, tar extraction, in-place repair |
-| `CoreHostClient` | utility process lifecycle and request/callback transport |
-| `Application` | Device sessions, connection state machine, run projection, scheduler |
-| `RunHistory` | Terminal run records and aggregate statistics |
-| `ScheduleStore` | Per-device daily schedules and their last trigger |
-| `ToolData` | Recruitment/operator/depot data and per-device recognition snapshots |
-| `EventBus` | Synchronous event fan-out to every BrowserWindow |
+Every service is a `createX(deps)` factory: dependencies arrive in one object,
+in-memory state lives in closure variables, and the returned API object is the
+only surface. `createServices()` in `src/main/index.ts` is the composition root;
+it builds the graph once, in dependency order, and there is no container and no
+layer graph behind it. Reads that only touch memory (`bootstrap`,
+`getDevices`, `getPlans`, `runHistory`, `operatorAvatars`) are synchronous
+methods; everything that reads a file, the network or the core returns a
+Promise.
 
-External boundaries are wrapped in `Effect.tryPromise`, typed with
-`Schema.TaggedError` (`MaaxError`), and the IPC envelope carries a serializable
-error. UI state is projected from snapshots and validated events; the renderer
-never reads core state directly.
+| Factory | Responsibility |
+| --- | --- |
+| `createPaths` | All userData/config/core/log paths in one place |
+| `createSettings` | ArkType-validated preferences, atomic JSON writes |
+| `createWorkspace` | Devices and task plans, atomic JSON writes |
+| `createCoreRegistry` | Installed/imported cores, validation, active version |
+| `createCoreInstaller` | Official release metadata, confirmed download, tar extraction, in-place repair |
+| `CoreHostClient` | utility process lifecycle and request/callback transport |
+| `createApplication` | Device sessions, connection state machine, run projection, scheduler |
+| `createRunHistory` | Terminal run records and aggregate statistics |
+| `createScheduleStore` | Per-device daily schedules and their last trigger |
+| `createToolData` | Recruitment/operator/depot data and per-device recognition snapshots |
+| `createEventBus` | Synchronous event fan-out to every BrowserWindow |
+
+Each external boundary is one adapter module (Node `http`/`https` in
+`download.ts`, `node:fs/promises` in `json-file.ts`/`json-store.ts`, the PRTS
+client, the core-host client), and every expected failure is thrown as a
+`MaaxError`
+(`src/main/errors.ts`). The IPC envelope carries it as a serializable
+`{ tag, message, detail }`, and the renderer turns it into one sentence through
+`describeError`. UI state is projected from snapshots and validated events; the
+renderer never reads core state directly.
 
 ## IPC
 
@@ -155,10 +168,13 @@ window.maax.subscribe(listener) // returns unsubscribe
 ```
 
 `src/shared/ipc.ts` defines the command list and payload/result types,
-`src/shared/schemas.ts` defines every runtime contract. The renderer's
-`DesktopBridge` Effect Service decodes the envelope and the result with Effect
-Schema. Unknown commands and invalid payloads are rejected before touching
-application services.
+`src/shared/schemas.ts` defines every runtime contract as an ArkType Type, and
+`src/shared/ark.ts` holds the single global `configure` call
+(`onUndeclaredKey: "delete"`, `exactOptionalPropertyTypes: false`). The
+renderer's `api/desktop.ts` `invoke()` helper decodes the envelope and the
+result, `subscribeEvents()` validates every pushed event, and both report a
+failure as a `DesktopBridgeError` naming the command. Unknown commands and
+invalid payloads are rejected before touching application services.
 
 ## Tools
 
@@ -317,7 +333,7 @@ PRTS filters on the **Chinese** name, which is what the picker sends.
 - Renderer: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`,
   CSP with no remote script; external navigation is blocked and only HTTPS
   links leave the app through `shell.openExternal`.
-- IPC: per-command Effect Schema validation; no raw `ipcRenderer` exposure.
+- IPC: per-command ArkType validation; no raw `ipcRenderer` exposure.
 - Core paths come from the registry or a user-picked directory; arbitrary
   renderer-supplied paths are not loaded as native libraries.
 - Downloads are confirmed by a native dialog and restricted to the official

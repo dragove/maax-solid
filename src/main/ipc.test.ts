@@ -1,4 +1,3 @@
-import { Effect, Layer, ManagedRuntime } from "effect";
 import type { BrowserWindow } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMMANDS, IPC_CHANNELS, WINDOW_ACTIONS } from "../shared/ipc";
@@ -32,10 +31,10 @@ import {
   type StageCatalog,
   type TaskPlan,
 } from "../shared/schemas";
-import { EventBus, type EventListener } from "./events";
+import { type EventBus, type EventListener } from "./events";
 import { maaxError } from "./errors";
 import { registerIpcHandlers } from "./ipc";
-import { Application, type ApplicationApi } from "./services/application";
+import type { ApplicationApi } from "./services/application";
 
 /** Electron is the only boundary here: everything below it is the real handler. */
 const fake = vi.hoisted(() => ({
@@ -291,19 +290,19 @@ const record = (method: string, args: ReadonlyArray<unknown>): void => {
 
 /** A callable service member; records the arguments the IPC layer handed over. */
 const method =
-  <A>(name: string, value: A): ((...args: unknown[]) => Effect.Effect<A>) =>
-  (...args) =>
-    Effect.sync(() => {
-      record(name, args);
-      return value;
-    });
+  <A>(name: string, value: A): ((...args: unknown[]) => Promise<A>) =>
+  async (...args) => {
+    record(name, args);
+    return value;
+  };
 
-/** A value-shaped service member such as bootstrap or runHistory. */
-const property = <A>(name: string, value: A): Effect.Effect<A> =>
-  Effect.sync(() => {
+/** A synchronous service member such as bootstrap, runHistory or operatorAvatars. */
+const property =
+  <A>(name: string, value: A): (() => A) =>
+  () => {
     record(name, []);
     return value;
-  });
+  };
 
 const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   bootstrap: property("bootstrap", BOOTSTRAP),
@@ -312,9 +311,9 @@ const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   updateSettings: method("updateSettings", DEFAULT_SETTINGS),
   addCore: method("addCore", CORE),
   removeCore: method("removeCore", [CORE]),
-  refreshCores: property("refreshCores", [CORE]),
-  downloadCore: property("downloadCore", CORE),
-  checkCoreUpdate: property("checkCoreUpdate", CORE_RELEASE),
+  refreshCores: method("refreshCores", [CORE]),
+  downloadCore: method("downloadCore", CORE),
+  checkCoreUpdate: method("checkCoreUpdate", CORE_RELEASE),
   repairCore: method("repairCore", [CORE]),
   moveCore: method("moveCore", [CORE]),
   setActiveCore: method("setActiveCore", { settings: DEFAULT_SETTINGS, cores: [CORE] }),
@@ -325,7 +324,7 @@ const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   connectDevice: method("connectDevice", DEVICE),
   disconnectDevice: method("disconnectDevice", DEVICE),
   screenshotDevice: method("screenshotDevice", SCREENSHOT),
-  stageCatalog: property("stageCatalog", STAGE_CATALOG),
+  stageCatalog: method("stageCatalog", STAGE_CATALOG),
   savePlan: method("savePlan", PLAN),
   removePlan: method("removePlan", [PLAN]),
   createPlan: method("createPlan", PLAN),
@@ -334,8 +333,8 @@ const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   importPlan: method("importPlan", PLAN),
   exportPlan: method("exportPlan", "/tmp/plan.json"),
   setActivePlan: method("setActivePlan", DEVICE),
-  importCopilotFile: property("importCopilotFile", { filename: "42.json", name: "1-7 挂机" }),
-  pickVideoFile: property("pickVideoFile", "/tmp/video.mp4"),
+  importCopilotFile: method("importCopilotFile", { filename: "42.json", name: "1-7 挂机" }),
+  pickVideoFile: method("pickVideoFile", "/tmp/video.mp4"),
   resolveCopilot: method("resolveCopilot", RESOLVE),
   readCopilotDetail: method("readCopilotDetail", COPILOT_DETAIL),
   searchCopilot: method("searchCopilot", { page: 1, total: 1, hasNext: false, items: [SEARCH_ITEM] }),
@@ -344,16 +343,16 @@ const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   copilotLevels: method("copilotLevels", [LEVEL]),
   copilotOperators: method("copilotOperators", [OPERATOR]),
   roguelikeOperators: method("roguelikeOperators", [{ ...OPERATOR, recommended: true }]),
-  operatorAvatars: method("operatorAvatars", [{ id: "char_002_amiya", dataUrl: "data:image/png;base64,AA==" }]),
+  operatorAvatars: property("operatorAvatars", [{ id: "char_002_amiya", dataUrl: "data:image/png;base64,AA==" }]),
   updateCopilotOptions: method("updateCopilotOptions", DEFAULT_COPILOT_SETUP),
   setCopilotItems: method("setCopilotItems", DEFAULT_COPILOT_SETUP),
   startCopilot: method("startCopilot", RUN),
   startRun: method("startRun", RUN),
   stopRun: method("stopRun", RUN),
   runHistory: property("runHistory", HISTORY),
-  clearHistory: property("clearHistory", HISTORY),
+  clearHistory: method("clearHistory", HISTORY),
   saveSchedule: method("saveSchedule", [SCHEDULE]),
-  recruitmentData: property("recruitmentData", RECRUITMENT),
+  recruitmentData: method("recruitmentData", RECRUITMENT),
   startTool: method("startTool", RUN),
   exportLogs: method("exportLogs", "/tmp/logs.txt"),
   exportDiagnostics: method("exportDiagnostics", "/tmp/diagnostics.zip"),
@@ -361,11 +360,9 @@ const makeApp = (overrides: Partial<ApplicationApi> = {}): ApplicationApi => ({
   checkResourceUpdate: method("checkResourceUpdate", RESOURCE_CHECK),
   updateResource: method("updateResource", RESOURCE_APPLY),
   rollbackResource: method("rollbackResource", RESOURCE_APPLY),
-  shutdown: property("shutdown", undefined),
+  shutdown: method("shutdown", undefined),
   ...overrides,
 });
-
-type AppRuntime = ManagedRuntime.ManagedRuntime<Application | EventBus, never>;
 
 interface Harness {
   readonly invoke: (command: string, payload?: unknown) => Promise<unknown>;
@@ -416,36 +413,27 @@ const registered = <T>(map: Map<string, T>, channel: string): T => {
   return handler;
 };
 
-const runtimes: AppRuntime[] = [];
-
 /**
- * The one Effect-aware helper in this file: it builds the service graph the IPC
- * layer is registered against. After the rewrite it returns the plain app object.
+ * Registers the real handlers against a fake application and a plain bus. The
+ * fake records every call, so the routing tests assert on the arguments the IPC
+ * layer decoded and handed over.
  */
-const harness = async (api: ApplicationApi = makeApp()): Promise<Harness> => {
+const harness = (api: ApplicationApi = makeApp()): Harness => {
   let mainWindow: FakeWindow | null = null;
   const listeners = new Set<EventListener>();
-  let markSubscribed: () => void = () => {};
-  const subscribed = new Promise<void>((resolve) => {
-    markSubscribed = () => resolve();
-  });
-  const bus = {
+  const bus: EventBus = {
     emit: (event: MaaxEvent): void => {
       for (const listener of listeners) listener(event);
     },
     on: (listener: EventListener): (() => void) => {
       listeners.add(listener);
-      markSubscribed();
       return () => void listeners.delete(listener);
     },
   };
 
-  const runtime = ManagedRuntime.make(Layer.merge(Layer.succeed(Application, api), Layer.succeed(EventBus, bus)));
-  runtimes.push(runtime);
-  registerIpcHandlers(runtime, () => mainWindow as unknown as BrowserWindow | null);
-  // Registration subscribes the event bus through the runtime; wait for it so a
-  // test cannot emit before the forwarder exists.
-  await subscribed;
+  // Registration subscribes the bus synchronously, so the forwarder exists
+  // before this returns and a test can emit straight away.
+  registerIpcHandlers(api, () => mainWindow as unknown as BrowserWindow | null, bus);
 
   const commandHandler = registered(fake.handled, IPC_CHANNELS.command);
   const windowHandler = registered(fake.handled, IPC_CHANNELS.window);
@@ -462,8 +450,7 @@ const harness = async (api: ApplicationApi = makeApp()): Promise<Harness> => {
   };
 };
 
-afterEach(async () => {
-  await Promise.all(runtimes.splice(0).map((runtime) => runtime.dispose()));
+afterEach(() => {
   calls.length = 0;
   fake.handled.clear();
   fake.sent.clear();
@@ -541,14 +528,14 @@ describe("command routing", () => {
   });
 
   it.each(ROUTES)("routes %s to its application method", async (command, payload, expected) => {
-    const h = await harness();
+    const h = harness();
     const result = await h.invoke(command, payload);
     expect(result).toMatchObject({ ok: true });
     expect(calls.map((call) => call.method)).toEqual([expected]);
   });
 
   it("answers an unregistered command instead of falling through silently", async () => {
-    const h = await harness();
+    const h = harness();
     expect(await h.invoke("app.bootstrapp", undefined)).toStrictEqual({
       ok: false,
       error: { tag: "UnknownCommand", message: "Unknown command: app.bootstrapp" },
@@ -572,14 +559,14 @@ describe("payload validation", () => {
   it.each(BAD_PAYLOADS)(
     "rejects an invalid %s payload before the application runs",
     async (command, payload, message) => {
-      const h = await harness();
+      const h = harness();
       await expect(h.invoke(command, payload)).rejects.toThrow(message);
       expect(calls).toEqual([]);
     },
   );
 
   it("ignores unknown payload keys instead of rejecting them", async () => {
-    const h = await harness();
+    const h = harness();
     const result = await h.invoke(COMMANDS.updateSettings, { theme: "light", minimizeToTray: true });
     expect(result).toMatchObject({ ok: true });
     expect(calls).toEqual([{ method: "updateSettings", args: [{ theme: "light" }] }]);
@@ -588,7 +575,7 @@ describe("payload validation", () => {
 
 describe("envelope", () => {
   it("wraps a successful result as { ok: true, value }", async () => {
-    const h = await harness();
+    const h = harness();
     expect(await h.invoke(COMMANDS.updateSettings, { theme: "light" })).toStrictEqual({
       ok: true,
       value: DEFAULT_SETTINGS,
@@ -596,9 +583,11 @@ describe("envelope", () => {
   });
 
   it("wraps an application failure as { ok: false, error: { tag, message, detail } }", async () => {
-    const h = await harness(
+    const h = harness(
       makeApp({
-        addCore: () => Effect.fail(maaxError("导入 MaaCore 失败", new Error("ENOENT: no such file or directory"))),
+        addCore: () => {
+          throw maaxError("导入 MaaCore 失败", new Error("ENOENT: no such file or directory"));
+        },
       }),
     );
     expect(await h.invoke(COMMANDS.addCore, { root: "/cores/missing" })).toStrictEqual({
@@ -608,11 +597,11 @@ describe("envelope", () => {
   });
 
   it("turns an unexpected throw into the same error envelope", async () => {
-    const h = await harness(
+    const h = harness(
       makeApp({
-        bootstrap: Effect.sync(() => {
+        bootstrap: () => {
           throw new Error("Cannot read properties of undefined");
-        }),
+        },
       }),
     );
     const result = (await h.invoke(COMMANDS.bootstrap, undefined)) as { ok: boolean; error: Record<string, unknown> };
@@ -626,19 +615,19 @@ describe("envelope", () => {
 describe("pickAndAddCore", () => {
   it("returns a null value and never touches the application when the dialog is cancelled", async () => {
     fake.dialogResult.canceled = true;
-    const h = await harness();
+    const h = harness();
     expect(await h.invoke(COMMANDS.pickAndAddCore, undefined)).toStrictEqual({ ok: true, value: null });
     expect(calls).toEqual([]);
   });
 
   it("adds the picked directory", async () => {
-    const h = await harness();
+    const h = harness();
     expect(await h.invoke(COMMANDS.pickAndAddCore, undefined)).toMatchObject({ ok: true, value: CORE });
     expect(calls).toEqual([{ method: "addCore", args: ["/cores/imported"] }]);
   });
 
   it("attaches the main window to the dialog and asks for a directory", async () => {
-    const h = await harness();
+    const h = harness();
     const window = makeWindow();
     h.setWindow(window);
     await h.invoke(COMMANDS.pickAndAddCore, undefined);
@@ -648,7 +637,7 @@ describe("pickAndAddCore", () => {
   });
 
   it("opens the dialog without a parent window when none exists", async () => {
-    const h = await harness();
+    const h = harness();
     await h.invoke(COMMANDS.pickAndAddCore, undefined);
     expect(fake.dialogCalls[0]).toHaveLength(1);
   });
@@ -671,7 +660,7 @@ const FORWARDED: Forwarded[] = [
 
 describe("payload forwarding", () => {
   it.each(FORWARDED)("passes the decoded %s payload to the application", async (command, payload, expected) => {
-    const h = await harness();
+    const h = harness();
     await h.invoke(command, payload);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.args).toStrictEqual(expected);
@@ -679,8 +668,8 @@ describe("payload forwarding", () => {
 });
 
 describe("window actions", () => {
-  it("routes frame actions to the main window", async () => {
-    const h = await harness();
+  it("routes frame actions to the main window", () => {
+    const h = harness();
     const window = makeWindow();
     h.setWindow(window);
     h.sendWindowAction(WINDOW_ACTIONS.minimize);
@@ -690,8 +679,8 @@ describe("window actions", () => {
     expect(window.frameCalls).toEqual(["minimize", "close", "maximize", "unmaximize"]);
   });
 
-  it("ignores unknown frame actions", async () => {
-    const h = await harness();
+  it("ignores unknown frame actions", () => {
+    const h = harness();
     const window = makeWindow();
     h.setWindow(window);
     h.sendWindowAction("destroy");
@@ -699,13 +688,13 @@ describe("window actions", () => {
     expect(window.frameCalls).toEqual([]);
   });
 
-  it("ignores frame actions without a window", async () => {
-    const h = await harness();
+  it("ignores frame actions without a window", () => {
+    const h = harness();
     expect(() => h.sendWindowAction(WINDOW_ACTIONS.minimize)).not.toThrow();
   });
 
   it("answers is-maximized with the live window state and false otherwise", async () => {
-    const h = await harness();
+    const h = harness();
     h.setWindow(makeWindow({ maximized: true }));
     await expect(h.queryWindow(WINDOW_ACTIONS.isMaximized)).resolves.toBe(true);
     await expect(h.queryWindow(WINDOW_ACTIONS.minimize)).resolves.toBe(false);
@@ -713,8 +702,8 @@ describe("window actions", () => {
     await expect(h.queryWindow(WINDOW_ACTIONS.isMaximized)).resolves.toBe(false);
   });
 
-  it("pushes the maximized state when a window toggles", async () => {
-    await harness();
+  it("pushes the maximized state when a window toggles", () => {
+    harness();
     const created = makeWindow();
     const createdListener = fake.appListeners.get("browser-window-created")?.[0];
     expect(createdListener).toBeDefined();
@@ -735,8 +724,8 @@ describe("window actions", () => {
 });
 
 describe("event forwarding", () => {
-  it("forwards application events to every live window", async () => {
-    const h = await harness();
+  it("forwards application events to every live window", () => {
+    const h = harness();
     const live = makeWindow();
     const gone = makeWindow({ destroyed: true });
     fake.windows.push(live, gone);

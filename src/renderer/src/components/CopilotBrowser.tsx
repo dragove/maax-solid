@@ -19,8 +19,7 @@ import type {
   OperatorEntry,
 } from "../../../shared/schemas";
 import { COMMANDS } from "../../../shared/ipc";
-import { command } from "../effect/desktop";
-import { useAppRuntime } from "../effect/solid-effect";
+import { describeError, invoke } from "../api/desktop";
 import { t } from "../i18n/i18n";
 import { CopilotDetailBody, CopilotGroups, CopilotOperators, createCopilotDetails } from "./CopilotDetail";
 import { Button } from "./ui/Button";
@@ -87,7 +86,6 @@ type BrowserTab = "copilot" | "set";
  * summaries behind them, and adding it downloads every file.
  */
 export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
-  const runtime = useAppRuntime();
   const [tab, setTab] = createSignal<BrowserTab>("copilot");
   const [keyword, setKeyword] = createSignal("");
   const [stage, setStage] = createSignal("");
@@ -172,23 +170,23 @@ export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
     setLoading(true);
     setError("");
     try {
-      const value = await runtime.runPromise(
-        command(COMMANDS.searchCopilot, {
-          ...(filters.keyword.trim() === "" ? {} : { document: filters.keyword.trim() }),
-          ...(filters.stage.trim() === "" ? {} : { stage: filters.stage.trim() }),
-          ...(filters.uploaderId === "" ? {} : { uploaderId: filters.uploaderId }),
-          ...(filters.operator === "" ? {} : { operator: filters.operator }),
-          orderBy: filters.orderBy,
-          desc: true,
-          page: nextPage,
-          limit: PAGE_SIZE,
-        }),
-      );
+      const value = await invoke(COMMANDS.searchCopilot, {
+        ...(filters.keyword.trim() === "" ? {} : { document: filters.keyword.trim() }),
+        ...(filters.stage.trim() === "" ? {} : { stage: filters.stage.trim() }),
+        ...(filters.uploaderId === "" ? {} : { uploaderId: filters.uploaderId }),
+        ...(filters.operator === "" ? {} : { operator: filters.operator }),
+        orderBy: filters.orderBy,
+        desc: true,
+        page: nextPage,
+        limit: PAGE_SIZE,
+      });
       setResult(value);
       setPage(nextPage);
       setOpenDetails(new Set<number>());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      // A failed command carries its text on the bridge error, not on a plain
+      // message, so it has to go through `describeError`.
+      setError(describeError(cause));
     } finally {
       setLoading(false);
     }
@@ -199,19 +197,17 @@ export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
     applySetBusy(true);
     applySetFailure("");
     try {
-      const value = await runtime.runPromise(
-        command(COMMANDS.searchCopilotSets, {
-          ...(filters.keyword.trim() === "" ? {} : { keyword: filters.keyword.trim() }),
-          ...(filters.creatorId === "" ? {} : { creatorId: filters.creatorId }),
-          page: nextPage,
-          limit: SET_PAGE_SIZE,
-        }),
-      );
+      const value = await invoke(COMMANDS.searchCopilotSets, {
+        ...(filters.keyword.trim() === "" ? {} : { keyword: filters.keyword.trim() }),
+        ...(filters.creatorId === "" ? {} : { creatorId: filters.creatorId }),
+        page: nextPage,
+        limit: SET_PAGE_SIZE,
+      });
       applySetMatches(value);
       applySetPage(nextPage);
       applyOpenSets(new Set<number>());
     } catch (cause) {
-      applySetFailure(cause instanceof Error ? cause.message : String(cause));
+      applySetFailure(describeError(cause));
     } finally {
       applySetBusy(false);
     }
@@ -271,8 +267,7 @@ export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
       return;
     }
     suggestionTimer = window.setTimeout(() => {
-      void runtime
-        .runPromise(command(COMMANDS.searchCopilotLevels, { query: value.trim() }))
+      void invoke(COMMANDS.searchCopilotLevels, { query: value.trim() })
         .then((levels) => setSuggestions(levels))
         .catch(() => setSuggestions([]));
     }, SUGGESTION_DEBOUNCE_MS);
@@ -286,8 +281,7 @@ export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
       return;
     }
     operatorTimer = window.setTimeout(() => {
-      void runtime
-        .runPromise(command(COMMANDS.searchOperators, { query: value.trim() }))
+      void invoke(COMMANDS.searchOperators, { query: value.trim() })
         .then((hits) => setOperatorHits(hits))
         .catch(() => setOperatorHits([]));
     }, SUGGESTION_DEBOUNCE_MS);
@@ -368,10 +362,10 @@ export const CopilotBrowser: Component<CopilotBrowserProps> = (props) => {
     if (setSummaries().has(set.id) || readingSets().has(set.id)) return;
     applyReadingSets((current) => new Set(current).add(set.id));
     try {
-      const items = await runtime.runPromise(command(COMMANDS.copilotSetItems, { ids: set.copilotIds }));
+      const items = await invoke(COMMANDS.copilotSetItems, { ids: set.copilotIds });
       applySetSummaries((current) => new Map(current).set(set.id, items));
     } catch (cause) {
-      applySetFailure(cause instanceof Error ? cause.message : String(cause));
+      applySetFailure(describeError(cause));
     } finally {
       applyReadingSets((current) => {
         const next = new Set(current);

@@ -1,20 +1,10 @@
-// The real Node FileSystem layer over a temp directory is the test boundary; the
-// platform package annotates it unstable upstream.
-/* oxlint-disable effecttsgo/unstable-api-usage */
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MaaxError } from "../errors";
-import { AppPaths, type AppPathInfo } from "./paths";
-import { PrtsLibrary, PrtsLibraryLive, type PrtsLibraryApi } from "./prts-library";
-
-vi.mock("electron", async () => {
-  const { tmpdir: systemTemp } = await import("node:os");
-  return { app: { getPath: () => systemTemp(), isPackaged: false } };
-});
+import { MaaxError } from "../errors";
+import type { AppPathInfo } from "./paths";
+import { createPrtsLibrary, type PrtsLibraryApi } from "./prts-library";
 
 const API_BASE = "http://prts.test";
 const STAGE_ID = "main_01-07";
@@ -56,18 +46,16 @@ type Handler = (url: string) => { readonly body: unknown; readonly etag?: string
 let directory = "";
 let calls: Call[] = [];
 let handler: Handler;
-let testLayer: Layer.Layer<PrtsLibrary>;
+let library: PrtsLibraryApi;
 
-const run = <A, E>(effect: Effect.Effect<A, E, PrtsLibrary>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer)));
-
-const failure = <A>(effect: Effect.Effect<A, MaaxError, PrtsLibrary>): Promise<MaaxError> => run(Effect.flip(effect));
-
-const library = <A, E>(use: (api: PrtsLibraryApi) => Effect.Effect<A, E>): Effect.Effect<A, E, PrtsLibrary> =>
-  Effect.gen(function* () {
-    const api = yield* PrtsLibrary;
-    return yield* use(api);
-  });
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
+};
 
 const cacheFile = (): string => join(directory, "cache", "prts-levels.json");
 
@@ -102,10 +90,7 @@ beforeEach(async () => {
       headers: new Headers(answer.etag === undefined ? {} : { etag: answer.etag }),
     };
   });
-  testLayer = PrtsLibraryLive.pipe(
-    Layer.provide(Layer.succeed(AppPaths, pathsFor(directory))),
-    Layer.provide(NodeFileSystemLayer),
-  );
+  library = createPrtsLibrary({ paths: pathsFor(directory) });
 });
 
 afterEach(async () => {
@@ -118,17 +103,10 @@ describe("prts level catalogue", () => {
   it("serves levels from the cache file without a request, and keeps them in memory", async () => {
     await writeCache(Date.now());
 
-    const { first, second } = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          const first = yield* api.levels("1-7");
-          // A changed file on disk must not be re-read by the same instance.
-          yield* Effect.promise(() => writeCache(Date.now(), [{ stageId: "main_02-01", code: "2-1" }]));
-          const second = yield* api.levels("2-1");
-          return { first, second };
-        }),
-      ),
-    );
+    const first = await library.levels("1-7");
+    // A changed file on disk must not be re-read by the same instance.
+    await writeCache(Date.now(), [{ stageId: "main_02-01", code: "2-1" }]);
+    const second = await library.levels("2-1");
 
     expect(first).toEqual([{ stageId: STAGE_ID, code: STAGE_CODE, name: "暴君", category: "main" }]);
     expect(second).toEqual([]);
@@ -140,7 +118,7 @@ describe("prts level catalogue", () => {
     await writeFile(cacheFile(), "{not json");
     handler = () => ({ body: levelsBody(), etag: "v1" });
 
-    const levels = await run(library((api) => api.levels("1-7")));
+    const levels = await library.levels("1-7");
 
     expect(levels).toEqual([{ stageId: STAGE_ID, code: STAGE_CODE, name: "暴君", category: "main" }]);
     expect(calls.map((call) => call.url)).toEqual([`${API_BASE}/arknights/level`]);
@@ -150,7 +128,7 @@ describe("prts level catalogue", () => {
   it("falls back to the network when the cache holds no entries", async () => {
     await writeCache(Date.now(), []);
 
-    const levels = await run(library((api) => api.levels(STAGE_CODE)));
+    const levels = await library.levels(STAGE_CODE);
 
     expect(levels).toHaveLength(1);
     expect(calls).toHaveLength(1);
@@ -160,7 +138,7 @@ describe("prts level catalogue", () => {
     await writeCache(0);
     handler = () => ({ body: levelsBody(), etag: "v2" });
 
-    const levels = await run(library((api) => api.levels("1-7")));
+    const levels = await library.levels("1-7");
 
     expect(levels).toEqual([{ stageId: STAGE_ID, code: STAGE_CODE, name: "暴君", category: "main" }]);
     await vi.waitFor(async () => {
@@ -176,7 +154,7 @@ describe("prts level catalogue", () => {
       throw new Error("connect ECONNREFUSED");
     });
 
-    const error = await failure(library((api) => api.levels("1-7")));
+    const error = await failure(library.levels("1-7"));
 
     expect(error.message).toBe("无法获取 PRTS 关卡数据");
     expect(error.detail).toBe("connect ECONNREFUSED");
@@ -185,13 +163,8 @@ describe("prts level catalogue", () => {
   it("matches by stage name and survives an unknown query", async () => {
     await writeCache(Date.now());
 
-    const { byName, byNothing } = await run(
-      library((api) =>
-        Effect.gen(function* () {
-          return { byName: yield* api.levels("暴君"), byNothing: yield* api.levels("not-a-stage") };
-        }),
-      ),
-    );
+    const byName = await library.levels("暴君");
+    const byNothing = await library.levels("not-a-stage");
 
     expect(byName.map((level) => level.code)).toEqual([STAGE_CODE]);
     expect(byNothing).toEqual([]);
@@ -210,7 +183,7 @@ describe("prts copilot detail", () => {
       groups: [{ name: "替换", opers: [{ name: "傀影", role: "特种", skill: 1 }] }],
     });
 
-    const detail = await run(library((api) => api.detail(filename)));
+    const detail = await library.detail(filename);
 
     expect(detail).toEqual({
       details: "攻略",
@@ -222,21 +195,21 @@ describe("prts copilot detail", () => {
   });
 
   it("returns null for a missing file", async () => {
-    expect(await run(library((api) => api.detail(join(directory, "copilot", "absent.json"))))).toBeNull();
+    expect(await library.detail(join(directory, "copilot", "absent.json"))).toBeNull();
   });
 
   it("returns null for a file that is not JSON", async () => {
     await mkdir(join(directory, "copilot"), { recursive: true });
     await writeFile(copilotFile(), "{not json");
 
-    expect(await run(library((api) => api.detail(copilotFile())))).toBeNull();
+    expect(await library.detail(copilotFile())).toBeNull();
   });
 
   it("returns null for a file outside the copilot folder", async () => {
     const outside = join(directory, "outside.json");
     await writeFile(outside, JSON.stringify({ details: "leak" }));
 
-    expect(await run(library((api) => api.detail(outside)))).toBeNull();
+    expect(await library.detail(outside)).toBeNull();
   });
 });
 
@@ -260,7 +233,7 @@ describe("prts resolve", () => {
       };
     };
 
-    const result = await run(library((api) => api.resolve("1")));
+    const result = await library.resolve("1");
 
     expect(result.kind).toBe("single");
     expect(result.title).toBe("终局");
@@ -277,7 +250,7 @@ describe("prts resolve", () => {
   });
 
   it("reports an input that is not a copilot reference", async () => {
-    const error = await failure(library((api) => api.resolve("hello")));
+    const error = await failure(library.resolve("hello"));
 
     expect(error.message).toBe("请输入作业编号、PRTS 链接，或 prts://s/<作业集编号>");
     expect(calls).toEqual([]);
@@ -286,7 +259,7 @@ describe("prts resolve", () => {
   it("reports an assignment the server does not know", async () => {
     handler = () => ({ body: { status_code: 404, message: "作业不存在" } });
 
-    const error = await failure(library((api) => api.resolve("1")));
+    const error = await failure(library.resolve("1"));
 
     expect(error.message).toBe("作业不存在");
   });
@@ -326,7 +299,7 @@ describe("prts search", () => {
       };
     };
 
-    const result = await run(library((api) => api.search({ stage: "1-7" })));
+    const result = await library.search({ stage: "1-7" });
 
     expect(query).toContain("/copilot/query?");
     expect(query).toContain("level_keyword=main_01-07");
@@ -350,7 +323,7 @@ describe("prts search", () => {
       throw new Error("connect ECONNREFUSED");
     });
 
-    const error = await failure(library((api) => api.search({ document: "1-7" })));
+    const error = await failure(library.search({ document: "1-7" }));
 
     expect(error.message).toBe("作业搜索失败");
   });
@@ -358,9 +331,9 @@ describe("prts search", () => {
 
 describe("prts like", () => {
   it("does nothing for a local assignment", async () => {
-    await run(library((api) => api.like(0)));
-    await run(library((api) => api.like(-3)));
-    await run(library((api) => api.like(1.5)));
+    await library.like(0);
+    await library.like(-3);
+    await library.like(1.5);
 
     expect(calls).toEqual([]);
   });
@@ -368,7 +341,7 @@ describe("prts like", () => {
   it("posts the rating for a PRTS assignment", async () => {
     handler = () => ({ body: { status_code: 200 } });
 
-    await run(library((api) => api.like(7)));
+    await library.like(7);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(`${API_BASE}/copilot/rating`);

@@ -1,6 +1,5 @@
 import "../../../shared/ark";
 import { type } from "arktype";
-import { Context, Effect, Layer } from "effect";
 import type { CommandName, CommandPayloads, CommandResults, MaaxBridge } from "../../../shared/ipc";
 import { COMMANDS } from "../../../shared/ipc";
 import {
@@ -39,34 +38,23 @@ import {
 /**
  * Typed, schema-validated access to the sandboxed preload bridge.
  *
- * The renderer never calls `window.maax` directly. Commands are exposed as
- * Effects so callers can compose retries, timeouts and interruption, and every
- * response is decoded before it reaches application state.
+ * The renderer never calls `window.maax` directly: every command goes through
+ * `invoke`, which unwraps the IPC envelope and validates both the envelope and
+ * the result before either reaches application state.
  */
-export class DesktopBridge extends Context.Service<
-  DesktopBridge,
-  {
-    readonly invoke: (command: string, payload: unknown) => Promise<unknown>;
-  }
->()("maax/DesktopBridge") {}
-
 export class DesktopBridgeError extends Error {
   readonly _tag = "DesktopBridgeError";
   readonly operation: string;
   readonly reason: string;
 
   constructor(operation: string, reason: string) {
-    // Without this the base error keeps an empty message and call sites that
-    // print `error.message` show nothing.
+    // The base message carries the visible text so call sites that print
+    // `error.message` show the failure instead of an empty banner.
     super(`${operation}: ${reason}`);
     this.operation = operation;
     this.reason = reason;
   }
 }
-
-/** One construction path so `message` never drifts from the visible text. */
-const bridgeError = (operation: string, reason: string): DesktopBridgeError =>
-  new DesktopBridgeError(operation, reason);
 
 /** Human-readable text for a failed command, including typed bridge errors. */
 export function describeError(cause: unknown): string {
@@ -85,7 +73,7 @@ function getBridge(): MaaxBridge {
 
 /**
  * The result contract of every command. Typing the table per command is what
- * keeps `command()` free of casts: a mismatch between a contract and
+ * keeps `invoke` free of casts: a mismatch between a contract and
  * `CommandResults` is a compile error here.
  */
 type ResultContract<C extends CommandName> = { readonly assert: (data: unknown) => CommandResults[C] };
@@ -150,43 +138,40 @@ const resultSchemas: { readonly [C in CommandName]: ResultContract<C> } = {
   [COMMANDS.exportDiagnostics]: type("string | null"),
 } as const;
 
-export function command<C extends CommandName>(
-  name: C,
-  payload: CommandPayloads[C],
-): Effect.Effect<CommandResults[C], DesktopBridgeError, DesktopBridge> {
-  return Effect.gen(function* () {
-    const bridge = yield* DesktopBridge;
-    const raw = yield* Effect.tryPromise({
-      try: () => bridge.invoke(name, payload),
-      catch: (cause) => bridgeError(name, cause instanceof Error ? cause.message : String(cause)),
-    });
+/**
+ * Run one command across the preload bridge.
+ *
+ * Failures reject with a `DesktopBridgeError` carrying the operation the user
+ * should see: the command name for a transport failure, `<command>/envelope`
+ * for an unreadable response, the main-process error tag for a typed failure,
+ * and `<command>/result` when the payload does not match its contract.
+ */
+export async function invoke<C extends CommandName>(name: C, payload: CommandPayloads[C]): Promise<CommandResults[C]> {
+  let raw: unknown;
+  try {
+    raw = await getBridge().invoke(name, payload);
+  } catch (cause) {
+    throw new DesktopBridgeError(name, cause instanceof Error ? cause.message : String(cause));
+  }
 
-    const envelope = IpcEnvelopeSchema(raw);
-    if (envelope instanceof type.errors) {
-      return yield* Effect.fail(bridgeError(`${name}/envelope`, envelope.summary));
-    }
+  const envelope = IpcEnvelopeSchema(raw);
+  if (envelope instanceof type.errors) {
+    throw new DesktopBridgeError(`${name}/envelope`, envelope.summary);
+  }
 
-    if (!envelope.ok) {
-      return yield* Effect.fail(
-        bridgeError(
-          envelope.error.tag,
-          envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
-        ),
-      );
-    }
+  if (!envelope.ok) {
+    throw new DesktopBridgeError(
+      envelope.error.tag,
+      envelope.error.detail ? `${envelope.error.message} (${envelope.error.detail})` : envelope.error.message,
+    );
+  }
 
-    return yield* Effect.try({
-      try: () => resultSchemas[name].assert(envelope.value),
-      catch: (cause) => bridgeError(`${name}/result`, cause instanceof Error ? cause.message : String(cause)),
-    });
-  });
+  try {
+    return resultSchemas[name].assert(envelope.value);
+  } catch (cause) {
+    throw new DesktopBridgeError(`${name}/result`, cause instanceof Error ? cause.message : String(cause));
+  }
 }
-
-export const bootstrap = command(COMMANDS.bootstrap, undefined);
-
-export const DesktopBridgeLive = Layer.succeed(DesktopBridge, {
-  invoke: (commandName, payload) => getBridge().invoke(commandName, payload),
-});
 
 /** Subscribe to validated main-process events. Returns an unsubscribe function. */
 export function subscribeEvents(listener: (event: MaaxEvent) => void): () => void {

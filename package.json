@@ -2,13 +2,12 @@
   "name": "maax-solid",
   "version": "0.2.2",
   "private": true,
-  "description": "A modern desktop client for MaaAssistantArknights, built with Electron 45, Solid 2 and Effect 4.",
+  "description": "A modern desktop client for MaaAssistantArknights, built with Electron 45 and Solid 2.",
   "license": "AGPL-3.0-or-later",
   "author": "Maax",
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
-    "prepare": "node scripts/prepare.mjs",
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "test": "vitest run",
@@ -28,9 +27,6 @@
     "koffi": "3.3.8"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.4",
-    "@effect/tsgo": "0.70.0",
-    "@effect/vitest": "4.1.4",
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "2.0.1",
     "@types/node": "26.6.6",
@@ -38,7 +34,6 @@
     "@types/yauzl": "3.4.0",
     "@vitest/browser-playwright": "5.1.1",
     "arktype": "3.0.6",
-    "effect": "4.1.4",
     "electron": "45.3.4",
     "electron-builder": "26.18.1",
     "electron-vite": "6.0.0",

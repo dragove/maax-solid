@@ -1,41 +1,10 @@
-// The real Node FileSystem layer over a temp directory is the test boundary; the
-// platform package annotates it unstable upstream.
-/* oxlint-disable effecttsgo/unstable-api-usage */
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StageCatalog as StageCatalogData } from "../../shared/schemas";
-import { EventBusLive } from "../events";
-import { AppPaths, type AppPathInfo } from "./paths";
-import { Settings, SettingsLive } from "./settings";
-import { StageCatalog, StageCatalogLive } from "./stage-catalog-service";
+import { AppSettingsSchema, DEFAULT_SETTINGS, type AppSettings, type AppSettingsPatch } from "../../shared/schemas";
+import { createStageCatalogService, type StageCatalogApi } from "./stage-catalog-service";
 import { STAGE_ACTIVITY_URL } from "./stage-catalog";
-
-vi.mock("electron", async () => {
-  const { tmpdir: systemTemp } = await import("node:os");
-  return { app: { getPath: () => systemTemp(), isPackaged: false } };
-});
-
-const pathsFor = (userData: string): AppPathInfo => ({
-  userData,
-  configDir: join(userData, "config"),
-  coresDir: join(userData, "cores"),
-  coresFile: join(userData, "config", "cores.json"),
-  settingsFile: join(userData, "config", "settings.json"),
-  workspaceFile: join(userData, "config", "workspace.json"),
-  logsDir: join(userData, "logs"),
-  maaDir: join(userData, "maa"),
-  cacheDir: join(userData, "cache"),
-  resourceBackupsDir: join(userData, "resource-backups"),
-  copilotDir: join(userData, "copilot"),
-  copilotSetupFile: join(userData, "config", "copilot.json"),
-  historyFile: join(userData, "config", "history.json"),
-  schedulesFile: join(userData, "config", "schedules.json"),
-  toolsFile: join(userData, "config", "tools.json"),
-});
 
 const OPEN_WINDOW = {
   StageName: "叙拉古人",
@@ -63,21 +32,30 @@ const activity = (): unknown => ({
   },
 });
 
-type Deps = StageCatalog | Settings;
+interface TestSettings {
+  readonly get: () => AppSettings;
+  readonly update: (patch: AppSettingsPatch) => Promise<AppSettings>;
+}
+
+/** The service only reads `get()`; the tests move the locale and client through `update()`. */
+const createTestSettings = (): TestSettings => {
+  let current: AppSettings = DEFAULT_SETTINGS;
+  return {
+    get: () => current,
+    update: async (patch) => {
+      const next: Record<string, unknown> = { ...current, ...patch };
+      if (patch.activeCoreId === null) delete next.activeCoreId;
+      current = AppSettingsSchema.assert(next);
+      return current;
+    },
+  };
+};
 
 let directory = "";
 let calls: string[] = [];
 let answer: { status: number; body: unknown } = { status: 200, body: undefined };
-let testLayer: Layer.Layer<Deps>;
-
-const run = <A, E>(effect: Effect.Effect<A, E, Deps>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer)));
-
-const catalog = (): Effect.Effect<StageCatalogData, never, Deps> =>
-  Effect.gen(function* () {
-    const service = yield* StageCatalog;
-    return yield* service.catalog;
-  });
+let settings: TestSettings;
+let service: StageCatalogApi;
 
 beforeEach(async () => {
   vi.stubEnv("MAAX_DEV_CORE", "");
@@ -89,12 +67,8 @@ beforeEach(async () => {
     if (answer.body instanceof Error) throw answer.body;
     return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => answer.body };
   });
-  testLayer = StageCatalogLive.pipe(
-    Layer.provideMerge(SettingsLive),
-    Layer.provideMerge(EventBusLive),
-    Layer.provide(Layer.succeed(AppPaths, pathsFor(directory))),
-    Layer.provide(NodeFileSystemLayer),
-  );
+  settings = createTestSettings();
+  service = createStageCatalogService({ settings });
 });
 
 afterEach(async () => {
@@ -105,7 +79,7 @@ afterEach(async () => {
 
 describe("stage catalogue", () => {
   it("puts the permanent recommendations around the open activity stages", async () => {
-    const result = await run(catalog());
+    const result = await service.catalog();
 
     expect(calls).toEqual([STAGE_ACTIVITY_URL]);
     expect(result.entries.slice(0, 4).map((entry) => entry.value)).toEqual(["", "act1stage01", "act1stage02", "1-7"]);
@@ -122,28 +96,16 @@ describe("stage catalogue", () => {
   });
 
   it("serves a repeated call from the cache without another request", async () => {
-    const { first, second } = await run(
-      Effect.gen(function* () {
-        const service = yield* StageCatalog;
-        const first = yield* service.catalog;
-        const second = yield* service.catalog;
-        return { first, second };
-      }),
-    );
+    const first = await service.catalog();
+    const second = await service.catalog();
 
     expect(second).toBe(first);
     expect(calls).toHaveLength(1);
   });
 
   it("uses English labels and no warning for the en-US locale", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const settings = yield* Settings;
-        const service = yield* StageCatalog;
-        yield* settings.update({ locale: "en-US" });
-        return yield* service.catalog;
-      }),
-    );
+    await settings.update({ locale: "en-US" });
+    const result = await service.catalog();
 
     expect(result.entries[0]).toMatchObject({ label: "Current / last stage", groupLabel: "Recommended" });
     expect(result.entries[3]?.label).toBe("1-7");
@@ -151,18 +113,11 @@ describe("stage catalogue", () => {
   });
 
   it("refetches when the client changes, sharing the cache between Official and Bilibili", async () => {
-    const { official, bilibili, txwy } = await run(
-      Effect.gen(function* () {
-        const settings = yield* Settings;
-        const service = yield* StageCatalog;
-        const official = yield* service.catalog;
-        yield* settings.update({ clientType: "Bilibili" });
-        const bilibili = yield* service.catalog;
-        yield* settings.update({ clientType: "txwy" });
-        const txwy = yield* service.catalog;
-        return { official, bilibili, txwy };
-      }),
-    );
+    const official = await service.catalog();
+    await settings.update({ clientType: "Bilibili" });
+    const bilibili = await service.catalog();
+    await settings.update({ clientType: "txwy" });
+    const txwy = await service.catalog();
 
     // Bilibili runs the official client, so it shares the official cache entry.
     expect(calls).toHaveLength(2);
@@ -176,7 +131,7 @@ describe("stage catalogue", () => {
   it("falls back to the permanent list when the endpoint fails", async () => {
     answer = { status: 500, body: {} };
 
-    const result = await run(catalog());
+    const result = await service.catalog();
 
     expect(result.entries.map((entry) => entry.value)).toEqual([
       "",
@@ -206,15 +161,9 @@ describe("stage catalogue", () => {
 
   it("falls back with the English warning for the en-US locale", async () => {
     answer = { status: 503, body: {} };
+    await settings.update({ locale: "en-US" });
 
-    const result = await run(
-      Effect.gen(function* () {
-        const settings = yield* Settings;
-        const service = yield* StageCatalog;
-        yield* settings.update({ locale: "en-US" });
-        return yield* service.catalog;
-      }),
-    );
+    const result = await service.catalog();
 
     expect(result.warning).toBe("Showing permanent stage recommendations only.");
   });
@@ -222,7 +171,7 @@ describe("stage catalogue", () => {
   it("falls back when the activity payload does not decode", async () => {
     answer = { status: 200, body: { Official: { sideStoryStage: "not a record" } } };
 
-    const result = await run(catalog());
+    const result = await service.catalog();
 
     expect(result.warning).toBe("已显示常驻推荐关卡。");
     expect(result.entries.map((entry) => entry.value)).not.toContain("act1stage01");
@@ -251,7 +200,7 @@ describe("stage catalogue", () => {
       },
     };
 
-    const result = await run(catalog());
+    const result = await service.catalog();
 
     expect(result.entries.map((entry) => entry.value)).toContain("open-stage");
     expect(result.entries.map((entry) => entry.value)).not.toContain("closed-stage");
@@ -262,7 +211,7 @@ describe("stage catalogue", () => {
   it("keeps the permanent list without a warning when there is no activity", async () => {
     answer = { status: 200, body: {} };
 
-    const result = await run(catalog());
+    const result = await service.catalog();
 
     expect(result.entries).toHaveLength(21);
     expect("warning" in result).toBe(false);
@@ -275,7 +224,7 @@ describe("stage catalogue", () => {
       body: { Official: { sideStoryStage: { "1": { Activity: OPEN_WINDOW, Stages: [{ Value: "act1stage02" }] } } } },
     };
 
-    const result = await run(catalog());
+    const result = await service.catalog();
     const entry = result.entries.find((item) => item.value === "act1stage02");
 
     expect(entry).toEqual({

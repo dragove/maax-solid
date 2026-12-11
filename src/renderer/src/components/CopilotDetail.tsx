@@ -1,8 +1,7 @@
 import { For, Show, createEffect, createSignal, untrack, type Component } from "solid-js";
 import { COMMANDS } from "../../../shared/ipc";
 import type { CopilotDetail, CopilotGroup, CopilotItem, CopilotOperator, Locale } from "../../../shared/schemas";
-import { command } from "../effect/desktop";
-import { useAppRuntime } from "../effect/solid-effect";
+import { invoke } from "../api/desktop";
 import { t } from "../i18n/i18n";
 
 /** Operator chips shared by search results, the copilot tab and task cards. */
@@ -110,7 +109,6 @@ export const createCopilotDetails = (
   items: () => ReadonlyArray<CopilotItem>,
   enabled: () => boolean = () => true,
 ): CopilotDetails => {
-  const runtime = useAppRuntime();
   const [details, setDetails] = createSignal<Readonly<Record<string, CopilotDetail | null>>>({});
   const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set());
   // A plain set, not a signal: it only guards against a second request for the
@@ -125,8 +123,7 @@ export const createCopilotDetails = (
       for (const entry of list) {
         if (entry.id in known || requested.has(entry.id)) continue;
         requested.add(entry.id);
-        void runtime
-          .runPromise(command(COMMANDS.readCopilotDetail, { filename: entry.filename }))
+        void invoke(COMMANDS.readCopilotDetail, { filename: entry.filename })
           .then((detail) => setDetails((current) => ({ ...current, [entry.id]: detail })))
           .catch(() => setDetails((current) => ({ ...current, [entry.id]: null })));
       }

@@ -8,7 +8,7 @@ import { configure } from "arktype/config";
  * this module must be imported before the first `type(...)` call. Every module
  * that defines a contract imports it first.
  *
- * Both options keep the behavior the Effect Schema contracts had:
+ * Both options keep the behavior the contracts had before ArkType:
  *
  * - undeclared keys are dropped, so the IPC boundary never passes through
  *   fields a contract did not declare;
@@ -25,9 +25,9 @@ configure({
  * `.narrow()` predicate for an object contract.
  *
  * ArkType matches an array against an object whose keys are all optional, and
- * against any `Record`; Effect Schema rejected one there. The narrow runs after
- * undeclared keys are deleted, so the value it sees is still the caller's
- * array, not a copy.
+ * against any `Record`, so an object contract cannot reject one on its own. The
+ * narrow runs after undeclared keys are deleted, so the value it sees is still
+ * the caller's array, not a copy.
  */
 export const objectOnly = (value: object, ctx: Traversal): boolean =>
   !Array.isArray(value) || ctx.mustBe("an object, not an array");
