@@ -13,7 +13,7 @@ declare global {
     readonly vite: string;
     readonly electron: string;
     readonly solid: string;
-    readonly effect: string;
+    readonly arktype: string;
     readonly tsrs: string;
   };
 }

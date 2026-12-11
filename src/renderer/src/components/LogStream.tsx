@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, type Component } from "solid-js";
+import { For, Show, createEffect, createSignal, type Accessor, type Component } from "solid-js";
 import type { Locale } from "../../../shared/schemas";
 import { t, type MessageKey } from "../i18n/i18n";
 import type { LogLevel, UiLogEntry } from "../log-format";
@@ -63,7 +63,7 @@ export const LogStream: Component<LogStreamProps> = (props) => {
         >
           <Show when={props.entries.length > 0} fallback={<p class="muted log-empty">{props.empty}</p>}>
             <For each={props.entries}>
-              {(entry) => (
+              {(entry: UiLogEntry) => (
                 <div class={["log-line", `log-line--${entry.level}`]}>
                   <span class="log-time">{entry.time}</span>
                   <span class={["log-badge", `log-badge--${entry.level}`]}>{t(props.locale, BADGE[entry.level])}</span>
@@ -99,7 +99,7 @@ export const LogStream: Component<LogStreamProps> = (props) => {
 
       <Modal open={selected() !== null} title={t(props.locale, "tasks.logDetail")} onClose={() => setSelected(null)}>
         <Show when={selected()}>
-          {(entry) => (
+          {(entry: Accessor<UiLogEntry>) => (
             <div class="log-detail">
               <div class="log-detail-head">
                 <span class={["log-badge", `log-badge--${entry().level}`]}>

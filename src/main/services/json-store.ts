@@ -1,37 +1,38 @@
-import { Effect, Schema } from "effect";
-import { FileSystem } from "effect/FileSystem";
-import { dirname } from "node:path";
+import { readJsonFile, writeJsonFile } from "./json-file";
 
-/** Read JSON with a schema; corrupt or missing files fall back gracefully. */
-export const readJson = <A>(
+/**
+ * Read JSON through a contract; a missing, corrupt or non-conforming file is
+ * not an error, it means "use the fallback".
+ *
+ * `contract` is an ArkType Type: `assert` throws a `TraversalError` for a
+ * corrupt file, which becomes the fallback instead of an error.
+ */
+export const readJson = async <A>(
   path: string,
-  schema: Schema.ConstraintDecoder<A>,
+  contract: { assert: (data: unknown) => A },
   fallback: A,
-): Effect.Effect<A, never, FileSystem> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem;
-    const exists = yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) return fallback;
+): Promise<A> => {
+  const parsed = await readJsonFile(path);
+  if (parsed === undefined) return fallback;
 
-    const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
-    if (text === undefined) return fallback;
+  try {
+    return contract.assert(parsed);
+  } catch {
+    return fallback;
+  }
+};
 
-    const parsed = yield* Effect.try(() => JSON.parse(text) as unknown).pipe(Effect.orElseSucceed(() => undefined));
-    if (parsed === undefined) return fallback;
-
-    // `ConstraintDecoder` decodes from `unknown`, so the input is already the
-    // schema's encoded type; decoding failures fall back instead of throwing.
-    return yield* Schema.decodeEffect(schema)(parsed).pipe(Effect.orElseSucceed(() => fallback));
-  });
-
-/** Write JSON through a temporary sibling file, then rename atomically. */
-export const writeJson = <A>(path: string, value: A): Effect.Effect<void, never, FileSystem> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem;
-    const directory = dirname(path);
-    yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.orElseSucceed(() => undefined));
-    const text = JSON.stringify(value, null, 2);
-    const temp = `${path}.${process.pid}.tmp`;
-    yield* fs.writeFileString(temp, text).pipe(Effect.orElseSucceed(() => undefined));
-    yield* fs.rename(temp, path).pipe(Effect.orElseSucceed(() => undefined));
-  });
+/**
+ * Write JSON through a temporary sibling file, then rename atomically.
+ *
+ * Failures stay silent: a store that cannot persist keeps its in-memory value
+ * and the app stays usable. Callers that must know about a failed write need an
+ * explicit API.
+ */
+export const writeJson = async <A>(path: string, value: A): Promise<void> => {
+  try {
+    await writeJsonFile(path, value);
+  } catch (error) {
+    console.error("Failed to persist JSON file", path, error);
+  }
+};

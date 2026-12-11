@@ -1,7 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_COPILOT_OPTIONS, DEFAULT_SETTINGS } from "../../shared/schemas";
 import { createTask } from "../../shared/tasks";
-import { diagnosticsFiles, formatLogEntries, stampForFile, type DiagnosticsSnapshot } from "./log-export";
+import { MaaxError } from "../errors";
+import {
+  diagnosticsFiles,
+  exportDiagnostics,
+  exportLogs,
+  formatLogEntries,
+  stampForFile,
+  type DiagnosticsSnapshot,
+  type LogExportDialogs,
+} from "./log-export";
 
 const snapshot: DiagnosticsSnapshot = {
   appVersion: "0.1.2",
@@ -87,5 +99,90 @@ describe("diagnostics bundle", () => {
     const readme = diagnosticsFiles(snapshot).at(-1)![1];
     expect(readme).toContain("device addresses");
     expect(readme).toContain("Maax 0.1.2 diagnostics bundle");
+  });
+});
+
+const directories: string[] = [];
+
+const tempDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(join(tmpdir(), "maax-log-export-"));
+  directories.push(directory);
+  return directory;
+};
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
+
+/** Both pickers are supplied by the application layer in production. */
+const dialogsFor = (picked: string | null): LogExportDialogs => ({
+  saveFile: async () => picked,
+  pickDirectory: async () => picked,
+});
+
+const failure = async (call: Promise<unknown>): Promise<MaaxError> => {
+  const error = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof MaaxError)) throw new Error(`expected a MaaxError, got ${String(error)}`);
+  return error;
+};
+
+describe("log export", () => {
+  it("writes the formatted logs behind a version header", async () => {
+    const directory = await tempDirectory();
+    const target = join(directory, "maax-logs.log");
+
+    const written = await exportLogs([{ at: 0, level: "warn", message: "设备离线" }], "0.1.2", dialogsFor(target));
+
+    expect(written).toBe(target);
+    const text = await readFile(target, "utf8");
+    expect(text).toContain("# Maax 0.1.2 logs");
+    expect(text).toContain("1970-01-01T00:00:00.000Z [WARN] 设备离线");
+  });
+
+  it("returns null and writes nothing when the save dialog is cancelled", async () => {
+    expect(await exportLogs([], "0.1.2", dialogsFor(null))).toBeNull();
+  });
+
+  it("reports a failing save dialog", async () => {
+    const error = await failure(
+      exportLogs([], "0.1.2", {
+        saveFile: async () => {
+          throw new Error("dialog unavailable");
+        },
+        pickDirectory: async () => null,
+      }),
+    );
+
+    expect(error.message).toBe("打开保存对话框失败");
+    expect(error.detail).toBe("dialog unavailable");
+  });
+});
+
+describe("diagnostics export", () => {
+  it("writes a fresh bundle directory and never overwrites the previous one", async () => {
+    const parent = await tempDirectory();
+
+    const first = await exportDiagnostics(snapshot, dialogsFor(parent));
+    const second = await exportDiagnostics(snapshot, dialogsFor(parent));
+
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+    expect(second).toContain("-2");
+    for (const target of [first!, second!]) {
+      expect((await readdir(target)).sort()).toEqual(
+        diagnosticsFiles(snapshot)
+          .map(([name]) => name)
+          .sort(),
+      );
+    }
+    expect(await readFile(join(first!, "README.txt"), "utf8")).toContain("Maax 0.1.2 diagnostics bundle");
+  });
+
+  it("returns null when the directory dialog is cancelled", async () => {
+    expect(await exportDiagnostics(snapshot, dialogsFor(null))).toBeNull();
   });
 });

@@ -432,7 +432,7 @@ const zh = {
   "settings.coreBusyHint": "正在处理核心文件…",
 
   "settings.about": "关于",
-  "settings.aboutText": "MAAX 是一个面向 MaaAssistantArknights 的现代桌面客户端，使用 Solid 与 Effect 构建。",
+  "settings.aboutText": "MAAX 是一个面向 MaaAssistantArknights 的现代桌面客户端，使用 Electron 与 Solid 构建。",
   "settings.credits": "致谢",
   "settings.creditsText": "感谢这些项目与社区的工作。",
   "settings.creditsMaaX": "原版桌面客户端",
@@ -967,7 +967,7 @@ const en: Record<MessageKey, string> = {
   "settings.coreBusyHint": "Working on core files…",
 
   "settings.about": "About",
-  "settings.aboutText": "MAAX is a modern desktop client for MaaAssistantArknights built with Solid and Effect.",
+  "settings.aboutText": "MAAX is a modern desktop client for MaaAssistantArknights built with Electron and Solid.",
   "settings.credits": "Acknowledgements",
   "settings.creditsText": "Thanks to these projects and communities.",
   "settings.creditsMaaX": "The original desktop client",

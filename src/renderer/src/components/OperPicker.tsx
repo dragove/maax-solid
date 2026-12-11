@@ -1,9 +1,14 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type Component } from "solid-js";
 import { COMMANDS } from "../../../shared/ipc";
 import type { Locale, RoguelikeOperator } from "../../../shared/schemas";
-import { ROGUELIKE_STARTING_OPERS, readStartingOpers, type StartingOper, type TaskField } from "../../../shared/tasks";
-import { command } from "../effect/desktop";
-import { useAppRuntime } from "../effect/solid-effect";
+import {
+  ROGUELIKE_STARTING_OPERS,
+  readStartingOpers,
+  type LocalizedText,
+  type StartingOper,
+  type TaskField,
+} from "../../../shared/tasks";
+import { invoke } from "../api/desktop";
 import { pick, t } from "../i18n/i18n";
 import { Chevron } from "./ui/Chevron";
 import { Icon } from "./ui/Icon";
@@ -41,8 +46,8 @@ interface StartingOperPickerProps {
  * an initial badge. Free text stays allowed — the list is a recommendation, and
  * the core accepts any Chinese operator name.
  */
-export const StartingOperPicker: Component<StartingOperPickerProps> = (props) => {
-  const runtime = useAppRuntime();
+// The param type repeats the props interface: the AOT check reads it, not the generic.
+export const StartingOperPicker: Component<StartingOperPickerProps> = (props: StartingOperPickerProps) => {
   const [operators, setOperators] = createSignal<ReadonlyArray<RoguelikeOperator>>([]);
   const [avatars, setAvatars] = createSignal<Readonly<Record<string, string>>>({});
   const [slot, setSlot] = createSignal<number | null>(null);
@@ -65,8 +70,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
       return;
     }
     let stale = false;
-    void runtime
-      .runPromise(command(COMMANDS.roguelikeOperators, { theme: value }))
+    void invoke(COMMANDS.roguelikeOperators, { theme: value })
       .then((rows) => {
         catalogue.set(value, rows);
         if (!stale) setOperators(rows);
@@ -89,6 +93,9 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
       ? [{ name: legacy, useSupport: props.params.use_support === true }]
       : [];
   };
+
+  /** Only the label is read; typing it keeps the AOT check on a plain object. */
+  const field = (): { readonly label: LocalizedText } => props.field;
 
   const slots = (): ReadonlyArray<StartingOper> =>
     Array.from({ length: ROGUELIKE_STARTING_OPERS }, (_, index) => stored()[index] ?? EMPTY_OPER);
@@ -161,8 +168,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
     (ids) => {
       if (ids.length === 0) return;
       for (const id of ids) requestedAvatars.add(id);
-      void runtime
-        .runPromise(command(COMMANDS.operatorAvatars, { ids }))
+      void invoke(COMMANDS.operatorAvatars, { ids })
         .then((rows) =>
           setAvatars((current) => ({
             ...current,
@@ -291,7 +297,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
         rootEl = element;
       }}
     >
-      <span class="field-label">{pick(props.locale, props.field.label)}</span>
+      <span class="field-label">{pick(props.locale, field().label)}</span>
       <div class="opers-list">
         <For each={slots()} keyed={false}>
           {(row, index) => (
@@ -368,7 +374,7 @@ export const StartingOperPicker: Component<StartingOperPickerProps> = (props) =>
                     }}
                   >
                     <For each={rows()} keyed={(row) => row.key}>
-                      {(row) => (
+                      {(row: Accessor<OptionRow>) => (
                         <>
                           <Show when={row().label}>{(label) => <p class="opers-group">{label()}</p>}</Show>
                           <Show when={row().oper}>

@@ -39,7 +39,7 @@ import type {
  *
  * The preload exposes two primitives only: a validated command invocation and a
  * live event subscription. Command payloads and results are decoded with
- * Effect Schema on both sides of the boundary.
+ * ArkType on both sides of the boundary.
  */
 export const IPC_CHANNELS = {
   command: "maax:command",

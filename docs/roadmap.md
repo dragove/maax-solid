@@ -2,7 +2,7 @@
 
 ## MVP — usable daily driver
 
-- [x] Electron 44 / Solid 2 / Effect 4 baseline and secure IPC.
+- [x] Electron 44 / Solid 2 baseline, ArkType-validated IPC.
 - [x] Utility-process MaaCore host with koffi, batched callbacks, screenshots.
 - [x] Local core import, core registry, active version.
 - [x] Confirmed official core download + staged tar installation.

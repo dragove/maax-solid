@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "arktype": {
+      "commit": "dc9f9902c1a958e3213164f59511adcba58018d7",
+      "computedHash": "ca285d215cb6d77aa0385c298aa28fc09f5b4d0a5ba5b98bfb72cc2885de4d99",
+      "skillPath": "ark/type/skills/arktype/SKILL.md",
+      "source": "arktypeio/arktype",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

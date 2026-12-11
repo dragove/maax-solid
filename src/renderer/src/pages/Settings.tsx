@@ -545,8 +545,8 @@ export const Settings: Component<SettingsProps> = (props) => {
                 <dd>{__MAAX_BUILD__.solid}</dd>
               </div>
               <div>
-                <dt>Effect</dt>
-                <dd>{__MAAX_BUILD__.effect}</dd>
+                <dt>ArkType</dt>
+                <dd>{__MAAX_BUILD__.arktype}</dd>
               </div>
             </dl>
             <p class="license-note">AGPL-3.0-or-later · MaaCore is licensed separately under AGPL-3.0.</p>

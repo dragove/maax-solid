@@ -1,5 +1,3 @@
-import { Effect } from "effect";
-import { BrowserWindow, dialog, type OpenDialogOptions, type SaveDialogOptions } from "electron";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -15,7 +13,7 @@ import type {
   TaskPlan,
   ToolsState,
 } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
+import { maaxError } from "../errors";
 
 /** Timestamp safe for a file name on every platform. */
 export const stampForFile = (now: number = Date.now()): string =>
@@ -83,84 +81,89 @@ export const diagnosticsFiles = (snapshot: DiagnosticsSnapshot): ReadonlyArray<r
   ];
 };
 
-const saveDialog = (options: SaveDialogOptions, failure: string): Effect.Effect<string | null, MaaxError> =>
-  Effect.gen(function* () {
-    const window = BrowserWindow.getFocusedWindow();
-    const picked = yield* Effect.tryPromise({
-      try: () => (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options)),
-      catch: (cause) => maaxError(failure, cause),
-    });
-    return picked.canceled || picked.filePath === undefined ? null : picked.filePath;
-  });
+/** The file pickers a log or bundle export needs; the application layer maps them onto `dialog`. */
+export interface LogExportDialogs {
+  /** `dialog.showSaveDialog`: the chosen path, or `null` when the user cancelled. */
+  readonly saveFile: (options: SaveFileRequest) => Promise<string | null>;
+  /** `dialog.showOpenDialog` with `openDirectory` + `createDirectory`: the chosen directory, or `null`. */
+  readonly pickDirectory: (options: DirectoryRequest) => Promise<string | null>;
+}
 
-const openDirectoryDialog = (
-  title: string,
-  buttonLabel: string,
-  failure: string,
-): Effect.Effect<string | null, MaaxError> =>
-  Effect.gen(function* () {
-    const window = BrowserWindow.getFocusedWindow();
-    const options: OpenDialogOptions = {
-      title,
-      buttonLabel,
-      properties: ["openDirectory", "createDirectory"],
-    };
-    const picked = yield* Effect.tryPromise({
-      try: () => (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)),
-      catch: (cause) => maaxError(failure, cause),
-    });
-    return picked.canceled ? null : (picked.filePaths[0] ?? null);
-  });
+export interface SaveFileRequest {
+  readonly title: string;
+  readonly defaultPath: string;
+  readonly filters: FileFilter[];
+}
+
+export interface FileFilter {
+  readonly name: string;
+  readonly extensions: string[];
+}
+
+export interface DirectoryRequest {
+  readonly title: string;
+  readonly buttonLabel: string;
+}
 
 /** Write the bundle into a fresh sibling directory so an existing export is never overwritten. */
-const writeDiagnosticsBundle = (
+const writeDiagnosticsBundle = async (
   parent: string,
   files: ReadonlyArray<readonly [string, string]>,
-): Effect.Effect<string, MaaxError> =>
-  Effect.tryPromise({
-    try: async () => {
-      const base = join(parent, `maax-diagnostics-${stampForFile()}`);
-      let target = base;
-      for (let index = 2; index < 100; index += 1) {
-        const exists = await stat(target).then(
-          () => true,
-          () => false,
-        );
-        if (!exists) break;
-        target = `${base}-${index}`;
-      }
-      await mkdir(target, { recursive: false });
-      await Promise.all(files.map(([name, text]) => writeFile(join(target, name), text, "utf8")));
-      return target;
-    },
-    catch: (cause) => maaxError("写入诊断包失败", cause),
-  });
+): Promise<string> => {
+  const base = join(parent, `maax-diagnostics-${stampForFile()}`);
+  let target = base;
+  for (let index = 2; index < 100; index += 1) {
+    const exists = await stat(target).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) break;
+    target = `${base}-${index}`;
+  }
+  try {
+    await mkdir(target, { recursive: false });
+    await Promise.all(files.map(([name, text]) => writeFile(join(target, name), text, "utf8")));
+  } catch (cause) {
+    throw maaxError("写入诊断包失败", cause);
+  }
+  return target;
+};
 
-export const exportLogs = (
+export const exportLogs = async (
   entries: ReadonlyArray<LogEntry>,
   appVersion: string,
-): Effect.Effect<string | null, MaaxError> =>
-  Effect.gen(function* () {
-    const path = yield* saveDialog(
-      {
-        title: "导出运行日志",
-        defaultPath: `maax-logs-${stampForFile()}.log`,
-        filters: [{ name: "Log", extensions: ["log", "txt"] }],
-      },
-      "打开保存对话框失败",
-    );
-    if (path === null) return null;
-    const header = `# Maax ${appVersion} logs\n# Exported ${new Date().toISOString()}\n\n`;
-    yield* Effect.tryPromise({
-      try: () => writeFile(path, header + formatLogEntries(entries), "utf8"),
-      catch: (cause) => maaxError("写入日志文件失败", cause),
+  dialogs: LogExportDialogs,
+): Promise<string | null> => {
+  let path: string | null;
+  try {
+    path = await dialogs.saveFile({
+      title: "导出运行日志",
+      defaultPath: `maax-logs-${stampForFile()}.log`,
+      filters: [{ name: "Log", extensions: ["log", "txt"] }],
     });
-    return path;
-  });
+  } catch (cause) {
+    throw maaxError("打开保存对话框失败", cause);
+  }
+  if (path === null) return null;
+  const header = `# Maax ${appVersion} logs\n# Exported ${new Date().toISOString()}\n\n`;
+  try {
+    await writeFile(path, header + formatLogEntries(entries), "utf8");
+  } catch (cause) {
+    throw maaxError("写入日志文件失败", cause);
+  }
+  return path;
+};
 
-export const exportDiagnostics = (snapshot: DiagnosticsSnapshot): Effect.Effect<string | null, MaaxError> =>
-  Effect.gen(function* () {
-    const parent = yield* openDirectoryDialog("选择诊断包存放目录", "导出到这里", "打开目录对话框失败");
-    if (parent === null) return null;
-    return yield* writeDiagnosticsBundle(parent, diagnosticsFiles(snapshot));
-  });
+export const exportDiagnostics = async (
+  snapshot: DiagnosticsSnapshot,
+  dialogs: LogExportDialogs,
+): Promise<string | null> => {
+  let parent: string | null;
+  try {
+    parent = await dialogs.pickDirectory({ title: "选择诊断包存放目录", buttonLabel: "导出到这里" });
+  } catch (cause) {
+    throw maaxError("打开目录对话框失败", cause);
+  }
+  if (parent === null) return null;
+  return await writeDiagnosticsBundle(parent, diagnosticsFiles(snapshot));
+};

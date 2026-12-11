@@ -1,31 +1,31 @@
-import { Effect, Schema } from "effect";
+import { objectOnly } from "../../shared/ark";
+import { type } from "arktype";
 import type { StageCatalogEntry } from "../../shared/schemas";
-import { maaxError, type MaaxError } from "../errors";
+import { maaxError } from "../errors";
 
 export const STAGE_ACTIVITY_URL = "https://api.maa.plus/MaaAssistantArknights/api/gui/StageActivityV2.json";
 
-const ActivityInfoSchema = Schema.Struct({
-  Tip: Schema.optional(Schema.String),
-  StageName: Schema.optional(Schema.String),
-  UtcStartTime: Schema.optional(Schema.String),
-  UtcExpireTime: Schema.optional(Schema.String),
-  TimeZone: Schema.optional(Schema.Finite),
-});
-const ActivityStageSchema = Schema.Struct({
-  Display: Schema.optional(Schema.String),
-  Value: Schema.optional(Schema.String),
-  Drop: Schema.optional(Schema.String),
-});
-const SideStorySchema = Schema.Struct({
-  MinimumRequired: Schema.optional(Schema.String),
-  Activity: Schema.optional(ActivityInfoSchema),
-  Stages: Schema.optional(Schema.Array(ActivityStageSchema)),
-});
-export const StageActivityResponseSchema = Schema.Record(
-  Schema.String,
-  Schema.Struct({ sideStoryStage: Schema.optional(Schema.Record(Schema.String, SideStorySchema)) }),
-);
-export type StageActivityData = Schema.Schema.Type<typeof StageActivityResponseSchema>;
+const ActivityInfoSchema = type({
+  "Tip?": "string",
+  "StageName?": "string",
+  "UtcStartTime?": "string",
+  "UtcExpireTime?": "string",
+  "TimeZone?": "number",
+}).narrow(objectOnly);
+const ActivityStageSchema = type({
+  "Display?": "string",
+  "Value?": "string",
+  "Drop?": "string",
+}).narrow(objectOnly);
+const SideStorySchema = type({
+  "MinimumRequired?": "string",
+  "Activity?": ActivityInfoSchema,
+  "Stages?": ActivityStageSchema.array().readonly(),
+}).narrow(objectOnly);
+export const StageActivityResponseSchema = type({
+  "[string]": type({ "sideStoryStage?": type({ "[string]": SideStorySchema }).narrow(objectOnly) }),
+}).narrow(objectOnly);
+export type StageActivityData = typeof StageActivityResponseSchema.infer;
 
 export const parseActivityDate = (value: string | undefined, timeZone: number | undefined): number => {
   if (!value) return 0;
@@ -84,10 +84,13 @@ export const permanentStageEntries = (locale: string): ReadonlyArray<StageCatalo
 /** Bilibili runs the official client, so it shares the official activity list. */
 export const clientKeyFor = (clientType: string): string => (clientType === "Bilibili" ? "Official" : clientType);
 
-export const decodeStageActivity = (raw: unknown): Effect.Effect<StageActivityData, MaaxError> =>
-  Schema.decodeUnknownEffect(StageActivityResponseSchema)(raw).pipe(
-    Effect.mapError((cause) => maaxError("活动关卡数据格式无效", cause)),
-  );
+export const decodeStageActivity = (raw: unknown): StageActivityData => {
+  try {
+    return StageActivityResponseSchema.assert(raw);
+  } catch (cause) {
+    throw maaxError("活动关卡数据格式无效", cause);
+  }
+};
 
 export interface StageActivityResult {
   readonly entries: ReadonlyArray<StageCatalogEntry>;

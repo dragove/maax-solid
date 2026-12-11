@@ -1,10 +1,10 @@
 import { DEFAULT_SETTINGS, type Locale } from "../shared/schemas";
 
 /**
- * Window-behavior flags shared by the Effect services and the Electron shell.
+ * Window-behavior flags shared by the services and the Electron shell.
  *
  * The settings service owns the values; the window's close handler runs outside
- * Effect and needs a synchronous answer, so the Application mirrors them here
+ * the services and needs a synchronous answer, so the Application mirrors them here
  * whenever settings are loaded or updated. The shell registers a sync so the
  * tray icon exists only while close-to-tray is on and its menu follows the app
  * locale instead of the OS one.

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, type Component } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, type Accessor, type Component } from "solid-js";
 import type {
   CopilotItem,
   CopilotKind,
@@ -6,6 +6,7 @@ import type {
   DeviceView,
   Locale,
   RunSnapshot,
+  RunTaskState,
 } from "../../../shared/schemas";
 import {
   copilotItemActive,
@@ -105,7 +106,7 @@ export const Copilot: Component<CopilotPageProps> = (props) => {
 
   const connected = () => props.device?.status === "online" || props.device?.status === "running";
   const running = () => props.run?.status === "running" || props.run?.status === "preparing";
-  const current = () => props.run?.tasks[0];
+  const current = (): RunTaskState | undefined => props.run?.tasks[0];
 
   /** A batch can only drive one MaaCore task family at a time. */
   const kind = (): CopilotKind | "mixed" => {
@@ -525,7 +526,7 @@ export const Copilot: Component<CopilotPageProps> = (props) => {
           </div>
 
           <Show when={props.run}>
-            {(run) => (
+            {(run: Accessor<RunSnapshot>) => (
               <div class="copilot-run">
                 <span class="field-label">{t(props.locale, "copilotPage.status")}</span>
                 <div class="copilot-run-row">

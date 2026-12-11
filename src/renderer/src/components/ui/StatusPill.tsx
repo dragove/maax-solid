@@ -32,7 +32,8 @@ const iconFor = (status: string): string => {
   return "wifi-off";
 };
 
-export const StatusPill: Component<StatusPillProps> = (props) => (
+// The param type repeats the props interface so the AOT check can read `label`.
+export const StatusPill: Component<StatusPillProps> = (props: StatusPillProps) => (
   <span class={`status-pill status-pill--${toneFor(props.status)}`}>
     <Icon name={iconFor(props.status)} class={isActive(props.status) ? "spin" : "status-icon"} />
     <span>{props.label}</span>

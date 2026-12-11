@@ -1,6 +1,6 @@
 ---
 name: maax-maintenance
-description: Maintenance guardrails for this Electron + Solid 2 + Effect 4 repo. Use when changing reactive UI, Effect services/layers, IPC contracts, native-process integration, log severity mapping, or packaging.
+description: Maintenance guardrails for this Electron + Solid 2 + ArkType repo. Use when changing reactive UI, main-process services, IPC contracts, native-process integration, log severity mapping, or packaging.
 ---
 
 # Maax maintenance guardrails
@@ -15,7 +15,7 @@ Solid primer remains the authority for API details.
    or IPC edge each have different failure modes. Fix the owner, not the leaf
    that merely displays the symptom.
 2. **Read the existing path end to end.** For an IPC change, read the schema,
-   command map, preload, renderer service, and main handler before editing.
+   command map, preload, renderer bridge, and main handler before editing.
 3. **Reproduce the real interaction.** Reactive bugs often only appear after a
    second update. Force the update, then check selection, focus, and persisted
    state.
@@ -311,7 +311,7 @@ or transforms it. A missing `case` returns `undefined` and surfaces later as
   `(itemAccessor, number)`; a key function gives accessors for both.
 - `<Errored>`'s `fallback` receives an **error accessor**, not the thrown
   value: `fallback={(error) => <p>{describeError(error())}</p>}` (that formatter
-  lives in `effect/desktop.ts`, see IPC below). Rendering `error` prints the
+  lives in `api/desktop.ts`, see IPC below). Rendering `error` prints the
   accessor's source.
 - Avoid reactive reads at the top of a component body; read in JSX, a memo, or
   `untrack`. Flow callbacks (`<For>`, `<Show>`, `<Match>`) are owners, not
@@ -321,9 +321,8 @@ or transforms it. A missing `case` returns `undefined` and surfaces later as
   the setup and the cleanup it returns are both dropped. So DOM teardown that
   must always happen registers `onCleanup` in the component body (`Modal`
   closing a still-open `<dialog>`, `Collapse` cancelling its animation,
-  `CopilotBrowser` clearing its debounce timers, `createRuntime` disposing the
-  managed runtime). Reach for `onSettled`'s returned cleanup only for work that
-  genuinely starts after the first settle.
+  `CopilotBrowser` clearing its debounce timers). Reach for `onSettled`'s
+  returned cleanup only for work that genuinely starts after the first settle.
 
 ## Renderer diagnostics and styling
 
@@ -377,55 +376,87 @@ of eyeballing:
 - Run it both ways before shipping: no class without a rule, no rule without a
   class.
 
-## Effect 4
+## Main-process services
 
-- This repo uses Effect 4. `Effect.catchAll` is a v3 name; use `Effect.catch`.
-  Run the Effect-aware lint before copying older examples.
-- Public service methods should be `R = never`. Provide dependencies such as
-  `FileSystem` inside the service method or layer, not through the public API.
-- Name layer dependencies explicitly when inference is ambiguous; use a
-  `WithDeps` layer type rather than casting.
-- `ManagedRuntime` must include every service used at module boundaries,
-  including event buses.
-- Annotate ambiguous `Effect.tryPromise` / Schema decode results. Inline decoded
-  types can collapse to `never`; define a `Schema.Schema.Type<typeof X>` alias
-  and annotate the `try` return.
-- Do not `await` inside `Effect.gen`; use `yield* Effect.promise(...)` or
-  `yield* Effect.tryPromise(...)`.
-- Keep typed errors in the error channel. Normalize external failures once at
-  the adapter boundary instead of throwing unknown values through services.
-- `Effect.runPromise` / `runtime.runPromise` belong at IPC handlers, event
-  handlers, `onSettled`, and tests, not in render computation.
-- `effect/FileSystem` is the only filesystem service in Effect 4 and is
-  annotated `@stability unstable` upstream. `.oxlintrc.json` `overrides` turns
-  `effecttsgo/unstable-api-usage` off for the six modules that own that
-  boundary (`json-store`, `settings`, `core-registry`, `workspace`,
-  `copilot-setup`, `runtime`); `pnpm check` is clean, so any new occurrence is a
-  module that took the service without joining the list. Put new filesystem code
-  in one of them instead of growing the list.
-  `json-store`'s `writeJson` already creates the parent directory (`recursive`)
-  and `readJson` falls back when the file is missing, so a store does not need
-  its own `makeDirectory`.
-- Cross-boundary numbers use `Schema.Finite`, not `Schema.Number`, so `NaN`,
-  `Infinity` and `-Infinity` are rejected at the IPC edge.
+- A service is a `createX(deps)` factory: dependencies arrive in one argument
+  object, in-memory state lives in a closure variable, and the returned API
+  object is the only surface. Do not add a container or a DI framework on top.
+- One composition root: `createServices()` in `src/main/index.ts` builds the
+  graph once, in dependency order, and shares one `paths` / `bus` /
+  `settings` / `registry` / `downloader` across consumers. Every service with
+  persistent state is constructed there and passed down; a second construction
+  inside another service silently gives you two copies of that state. Only a
+  per-host adapter such as `CoreHostClient` is created where it is used.
+- Reads that only touch memory are synchronous methods (`bootstrap`,
+  `getDevices`, `getPlans`, `runHistory`, `operatorAvatars`); anything that
+  reads a file, the network or the core returns a Promise, and a factory that
+  reads a file is `async`. Do not wrap a plain value in `async`.
+- Expected failures are `throw maaxError(message, cause)`
+  (`src/main/errors.ts`). The envelope helper in `src/main/ipc.ts` turns a
+  `MaaxError` into `{ tag, message, detail }` through `describeError`; a raw
+  error keeps its message and gets its stack as `detail`. Never branch on
+  message text.
+- Normalize external failures once at the adapter boundary instead of letting
+  unknown values travel through services. `maaxError` formats the cause itself
+  (string as is, `Error` → its message, anything else → JSON), so pass the
+  original value rather than a pre-formatted string.
+- Fire-and-forget writes stay `void promise.catch(...)`: `recordRun`,
+  `toolData.apply`, `prts.like`, `applyCopilotOutcome` and the reconnect
+  timer. Awaiting one changes event order, and a native callback must not wait
+  on the disk.
+- `json-file.ts` (`readJsonFile` / `writeJsonFile`) is the only JSON writer:
+  it creates the parent directory (`recursive`), writes a temp sibling and
+  renames it into place. `json-store.ts` decodes through the contract and falls
+  back on a missing or corrupt file. Do not write JSON with a bare `writeFile`.
+- Number contracts: counts and ids are `number.integer`; timestamps, durations
+  and byte counts are `number`. ArkType's `number` already rejects `NaN`,
+  `Infinity` and `-Infinity`, so never enable `numberAllowsInfinity`.
 
 ## IPC and shared contracts
 
-- Cross-boundary data lives in one schema module. Infer types from the schema;
-  do not create parallel hand-written interfaces.
+- Cross-boundary data lives in `src/shared/schemas.ts` as ArkType Types.
+  Derive the TypeScript type with `typeof XSchema.infer`; do not create parallel
+  hand-written interfaces.
+- `src/shared/ark.ts` holds the project's one `configure` call
+  (`onUndeclaredKey: "delete"`, `exactOptionalPropertyTypes: false`), and every
+  module that creates a Type imports it first: `configure` only applies to
+  Types created after it runs, and without the option an optional key tolerates
+  a missing key but not an explicit `undefined`.
+- Every Type is precompiled: `@ark/aot`'s `precompile.vite()` runs in all
+  three electron-vite targets and in both Vitest projects, reading `ark.json`
+  (`precompile.config` → `src/shared/ark.ts`), so each `type(...)` becomes a
+  standalone validator and arktype's parser never ships. A validator has no
+  `.and`/`.or`/`.pick` at runtime, so compose inside the definition, not on a
+  Type held in a variable. `arktype` stays in `devDependencies`: the bundle
+  inlines `arktype/runtime` and the packaged app ships no `arktype` module.
+- `pnpm check` runs `ark check src` (`pnpm ark:check`). When it reports that a
+  read of `message`, `label` or `description` "may be a Type" because it cannot
+  resolve the receiver — a `Component<P>` props param, a `<For>` item, a signal
+  accessor, an interface holding function members, a `typeof XSchema.infer`
+  type — annotate what the value is: the param or accessor with an interface or
+  type literal, a typed local, or a one-line helper taking
+  `{ readonly message: string }`. Never a cast, `any` or `// @ark-runtime`.
+- Decode with the Type itself: `X(data)` returns the value or a `type.errors`
+  (`.summary` is the message), `X.assert(data)` throws. An object contract that
+  must reject an array or a `Record` adds `.narrow(objectOnly)` from `ark.ts`.
 - A new command touches the whole chain atomically: command/result schema,
-  channel map, preload allowlist, renderer Effect service, main handler, and
-  tests.
+  channel map, preload allowlist, the `resultSchemas` table in
+  `renderer/src/api/desktop.ts`, main handler, and tests.
 - Decode on both sides. A payload that is valid in the renderer but not in main
   is still an untrusted value.
+- Decode before the envelope. `src/main/ipc.ts` runs `decode(...)` first and
+  wraps only the service call in `envelope(call)`, so an invalid payload
+  rejects the IPC promise (the renderer shows `command: message`) instead of
+  arriving as an `ok: false` result.
 - Keep the preload surface minimal; do not expose raw Electron APIs or a generic
   `ipcRenderer` bridge.
 - Result envelopes should preserve enough structure for the renderer to show a
   typed failure without parsing strings.
-- Renderer failures have one formatter: `effect/desktop.ts#describeError` turns
-  a `DesktopBridgeError` into `operation: reason` and anything else into its
-  message. Toasts, the log mirror and `<Errored>` fallbacks all use it; do not
-  rebuild the message inline or print the raw error object.
+- Renderer failures have one formatter:
+  `renderer/src/api/desktop.ts#describeError` turns a `DesktopBridgeError` into
+  `operation: reason` and anything else into its message. Toasts, the log
+  mirror and `<Errored>` fallbacks all use it; do not rebuild the message inline
+  or print the raw error object.
 
 ## Native process isolation
 
@@ -477,19 +508,13 @@ Use a utility process/worker, one host per core version or resource set.
   `127.0.0.1:16384` (and `:7555` on MuMu 6), `emulator-5554`; dedupe discovery
   by Android id and prefer the TCP endpoint.
 - Downloads go through the `Downloader` service
-  (`src/main/services/download.ts`): an `effect/http` `HttpClient` response is
-  streamed into `FileSystem.sink` with throttled progress, an idle timeout and
-  an overall timeout. Its `HttpClient` must be the Node `http`/`https` backend
-  (`@effect/platform-node/NodeHttpClient`'s `layerNodeHttp`), provided in
-  `runtime.ts`; never swap in `FetchHttpClient`/`fetch`. Electron's bundled
-  undici asserts (`Parser.finish`: `assert(this.paused)`) when a large `fetch`
-  body ends while paused for backpressure, which crashes the main process
-  mid-download of the multi-hundred-MB core archives.
-- Keep `@effect/platform-node` / `@effect/platform-node-shared` on the same
-  release line as `effect` itself. A `4.0` platform package with a `4.1` shared
-  package fails the main-process build (the shared package no longer exports
-  `NodeWS`), and the aligned `4.1` pair also stops bundling a 1.2 MB undici
-  chunk that the `4.0.6` node client pulled in.
+  (`src/main/services/download.ts`): one Node `https`/`http` GET streamed into
+  a `createWriteStream` with throttled progress, an idle timeout and an overall
+  timeout. It must stay on Node's own `http`/`https` client and never use the
+  global `fetch`. Electron's bundled undici asserts (`Parser.finish`:
+  `assert(this.paused)`) when a large `fetch` body ends while paused for
+  backpressure, which crashes the main process mid-download of the
+  multi-hundred-MB core archives.
 - The taskbar follows the Start Menu shortcut whose `System.AppUserModel.ID`
   matches the window's AUMID; when one exists, its icon and display name win
   over the window icon. Set `app.setAppUserModelId("app.maax.desktop")` only in
@@ -522,8 +547,9 @@ Use a utility process/worker, one host per core version or resource set.
   create failure, request error and the wait timeout all raise an error, and the
   `connecting` badge is what the UI reads. Leaving it set strands the device on a
   connect that never finishes and keeps the connect button (and the "disconnect
-  before removing" guard) disabled. Settle it from one `Effect.tapError` owner,
-  and ignore late failures from an attempt that a newer one superseded.
+  before removing" guard) disabled. Settle it from one `try/catch` owner in
+  `connectDevice`, and ignore late failures from an attempt that a newer one
+  superseded.
 - `adb connect` has no timeout of its own: against an unreachable address it can
   block for minutes, and `AsstAsyncConnect` cannot be cancelled, so MaaCore never
   emits `Connect`/`ConnectFailed`. Probe the address in `services/adb.ts` (hard
@@ -562,9 +588,10 @@ Use a utility process/worker, one host per core version or resource set.
   started/skipped/failed before the next check. A due schedule may connect the
   device itself; it must not take the renderer's global `busy` flag.
 - Tray close behavior is mirrored into `src/main/app-behavior.ts` because the
-  window close handler runs outside Effect. `window-all-closed` must keep the
-  app alive when close-to-tray is enabled and a tray exists; otherwise a
-  programmatic window close would strand a hidden process.
+  window close handler lives in `src/main/index.ts`, not behind a service.
+  `window-all-closed` must keep the app alive when close-to-tray is enabled and
+  a tray exists; otherwise a programmatic window close would strand a hidden
+  process.
 - The mirror also carries the app `locale` and notifies the shell through
   `setShellSync`; the Electron shell owns the `Tray` and keeps it in step with
   the settings: no icon while close-to-tray is off, and the menu and the
@@ -574,9 +601,8 @@ Use a utility process/worker, one host per core version or resource set.
   includes device addresses and paths, so document that before sharing.
 
 New small stores (`history`, `schedules`, `tools`) use the plain atomic
-`json-file.ts` helper instead of adding another exception to the unstable
-`effect/FileSystem` boundary list. Keep writes serialized and atomic; do not
-write JSON with a bare `writeFile` in place.
+`json-file.ts` helper. Keep writes serialized and atomic; do not write JSON
+with a bare `writeFile` in place.
 
 ### Resource updates
 
@@ -694,9 +720,9 @@ write JSON with a bare `writeFile` in place.
 - Every batch entry has an optional `enabled` switch (missing means on). All
   task builders filter `enabled === false`; the Copilot tab's start uses only
   enabled entries, and a single-item override forces its target on so a retired
-  assignment can still be re-run explicitly. Use `CopilotSetupStore.patchItems`
-  for these updates: it holds a `Semaphore` so an auto-retire cannot race a
-  user toggle.
+  assignment can still be re-run explicitly. Use `patchItems` for these
+  updates: every mutation of `createCopilotSetup` runs behind one promise queue,
+  so an auto-retire cannot race a user toggle.
 - A copilot run's `RunState.copilot` tracks the enabled items, their task
   config ids and the last loaded file. On `TaskChainCompleted` a normal batch
   retires every entry; on `TaskChainError` it retires only the files loaded
@@ -856,7 +882,7 @@ levels in one formatter:
 A native Wayland session logs
 `ui/ozone/platform/wayland/gpu/wayland_surface_factory.cc: '--ozone-platform=wayland' is not compatible with Vulkan …`
 on every launch. It is Chromium's one-shot Vulkan capability probe, not a
-rendering failure: an untouched Electron 45.3.4 window on Wayland still reports
+rendering failure: an untouched Electron 45 window on Wayland still reports
 `gpu_compositing: enabled`, `opengl: enabled_on`, `webgl: enabled` and
 `vulkan: disabled_off`, and neither `--disable-features=Vulkan` nor
 `--no-zygote` removes the line. Do not "fix" it by forcing
@@ -902,7 +928,7 @@ toolset/compression changes with the artifact on the same filesystem.
 | Modal                | open it from a focused launcher: focus lands inside, Esc and backdrop close                                                                   |
 | Dynamic list         | add/remove/reorder; confirm no unexpected remount                                                                                             |
 | Snapshot list        | replace a scan/batch/history list: only new rows enter, untouched rows keep their DOM so entrance animations do not replay                    |
-| Effect service       | type check, layer boot, and one failure path                                                                                                  |
+| Main-process service | type check, one boot path, and one failure path                                                                                               |
 | IPC contract         | invalid payload is rejected; valid payload round-trips                                                                                        |
 | Native host          | connect, capture twice (preview latency on the card, native cost in the log), ten captures for the rolling stats, disconnect mid-capture      |
 | Device connect       | connect an unreachable address: fails within the ADB probe timeout and the device leaves `connecting`                                         |

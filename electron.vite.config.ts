@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { precompile } from "@ark/aot/unplugin";
 import solid from "@solidjs/vite-plugin";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 
@@ -20,13 +21,13 @@ const buildMetadata = {
   vite: versionOf(manifest.devDependencies?.vite),
   electron: versionOf(manifest.devDependencies?.electron),
   solid: versionOf(manifest.dependencies?.["solid-js"] ?? manifest.devDependencies?.["solid-js"]),
-  effect: versionOf(manifest.devDependencies?.effect),
+  arktype: versionOf(manifest.devDependencies?.arktype),
   tsrs: versionOf(manifest.devDependencies?.tsrs),
 };
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [precompile.vite(), externalizeDepsPlugin()],
     build: {
       rollupOptions: {
         input: {
@@ -37,12 +38,12 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [precompile.vite(), externalizeDepsPlugin()],
   },
   renderer: {
     define: {
       __MAAX_BUILD__: JSON.stringify(buildMetadata),
     },
-    plugins: [solid({ performanceTracks: false })],
+    plugins: [precompile.vite(), solid({ performanceTracks: false })],
   },
 });

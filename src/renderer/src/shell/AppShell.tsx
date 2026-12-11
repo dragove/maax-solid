@@ -38,18 +38,17 @@ import {
 } from "../../../shared/copilot-mode";
 import { formatResourceStamp } from "../../../shared/resource-version";
 import { TASK_DEFINITIONS, createTask, withTaskParam } from "../../../shared/tasks";
+import { DesktopBridgeError, invoke, subscribeEvents } from "../api/desktop";
 import brandLogo from "../assets/logo.png";
 import { AddDeviceDialog } from "../components/AddDeviceDialog";
 import { CopilotBrowser } from "../components/CopilotBrowser";
 import { WindowControls } from "../components/WindowControls";
 import { Icon } from "../components/ui/Icon";
 import { ProgressBar } from "../components/ui/ProgressBar";
-import { notify } from "../components/ui/Toaster";
+import { notify, type ToastInput } from "../components/ui/Toaster";
 import { StatusPill } from "../components/ui/StatusPill";
-import { DesktopBridgeError, bootstrap as loadBootstrap, command, subscribeEvents } from "../effect/desktop";
-import { useAppRuntime } from "../effect/solid-effect";
 import { enginePhaseKey, t } from "../i18n/i18n";
-import { formatCoreCallback, formatLogTime, type UiLogEntry } from "../log-format";
+import { formatCoreCallback, formatLogTime, type LogLine, type UiLogEntry } from "../log-format";
 import { prefersReducedMotion } from "../motion";
 import { Copilot } from "../pages/Copilot";
 import { Devices } from "../pages/Devices";
@@ -102,7 +101,6 @@ const statusText = (status: DeviceView["status"], locale: Locale): string => {
 };
 
 export const AppShell: Component<AppShellProps> = (props) => {
-  const runtime = useAppRuntime();
   // The shell owns its state after mount: `initial` is a one-time seed, so read it
   // once instead of leaving an untracked reactive read in the component body.
   const initial = untrack(() => props.initial);
@@ -399,12 +397,17 @@ export const AppShell: Component<AppShellProps> = (props) => {
         }
         break;
       }
-      case "log":
-        appendLog({ level: event.level, message: event.message, at: event.at });
+      case "log": {
+        // Declared so the AOT check reads a plain object, not a possible Type.
+        const line: LogLine = event;
+        appendLog({ level: line.level, message: line.message, at: event.at });
         break;
-      case "toast":
-        notify({ kind: event.kind, title: event.title, message: event.message });
+      }
+      case "toast": {
+        const toast: ToastInput = event;
+        notify({ kind: toast.kind, title: toast.title, message: toast.message });
         break;
+      }
       case "download-progress": {
         // Terminal phases clear themselves; the caller cannot know which event
         // arrives last, so the bar owns its own lifetime.
@@ -451,7 +454,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
   ): Promise<CommandResults[C] | undefined> {
     if (options.busy !== false) setBusy(true);
     try {
-      return await runtime.runPromise(command(name, payload));
+      return await invoke(name, payload);
     } catch (error) {
       fail(error);
       return undefined;
@@ -462,7 +465,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
 
   const reload = async (): Promise<void> => {
     try {
-      const next = await runtime.runPromise(loadBootstrap);
+      const next = await invoke(COMMANDS.bootstrap, undefined);
       setData(next);
       if (!next.devices.some((device) => device.profile.id === selectedDeviceId())) {
         setSelectedDeviceId(next.devices[0]?.profile.id);
@@ -473,8 +476,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
   };
 
   onSettled(() => {
-    void runtime
-      .runPromise(command(COMMANDS.stageCatalog, undefined))
+    void invoke(COMMANDS.stageCatalog, undefined)
       .then((catalog) => {
         setStages(catalog.entries);
         // The fallback list is usable, so this is a warning rather than an
@@ -503,7 +505,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
   const persistPlan = (plan: TaskPlan): Promise<void> => {
     saveChain = saveChain.then(async () => {
       try {
-        await runtime.runPromise(command(COMMANDS.savePlan, { plan }));
+        await invoke(COMMANDS.savePlan, { plan });
       } catch (error) {
         fail(error);
       }
@@ -718,7 +720,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
 
   const loadResourceStatus = async (coreId: string): Promise<void> => {
     try {
-      const status = await runtime.runPromise(command(COMMANDS.resourceStatus, { coreId }));
+      const status = await invoke(COMMANDS.resourceStatus, { coreId });
       setResourceStatuses((current) => ({ ...current, [coreId]: status }));
     } catch (error) {
       console.warn("Resource status unavailable", error);
@@ -727,7 +729,7 @@ export const AppShell: Component<AppShellProps> = (props) => {
 
   const loadCoreRelease = async (): Promise<void> => {
     try {
-      setCoreRelease(await runtime.runPromise(command(COMMANDS.checkCoreUpdate, undefined)));
+      setCoreRelease(await invoke(COMMANDS.checkCoreUpdate, undefined));
     } catch (error) {
       console.warn("Core release check failed", error);
     }

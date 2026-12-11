@@ -1,10 +1,10 @@
 import { Show, createSignal, onSettled, type Component } from "solid-js";
+import { COMMANDS } from "../../shared/ipc";
 import type { Bootstrap } from "../../shared/schemas";
 import brandLogo from "./assets/logo.png";
 import { AppShell } from "./shell/AppShell";
 import { traceRendererBoot } from "./boot-trace";
-import { DesktopBridgeLive, bootstrap as bootstrapEffect, describeError } from "./effect/desktop";
-import { RuntimeContext, createRuntime, useAppRuntime } from "./effect/solid-effect";
+import { describeError, invoke } from "./api/desktop";
 import { Toaster } from "./components/ui/Toaster";
 import { Icon } from "./components/ui/Icon";
 
@@ -29,7 +29,9 @@ const FatalScreen: Component<{ error: unknown; onRetry: () => void }> = (props) 
 );
 
 const Workbench: Component = () => {
-  const runtime = useAppRuntime();
+  // A signal pair rather than an async memo: the boot call must stay silent
+  // while it is in flight (the window is still covered by the app background)
+  // and must offer the retry button on failure.
   const [initial, setInitial] = createSignal<Bootstrap>();
   const [error, setError] = createSignal<unknown>();
   let cancelled = false;
@@ -38,8 +40,7 @@ const Workbench: Component = () => {
     setError(undefined);
     setInitial(undefined);
     traceRendererBoot("bootstrap-request");
-    void runtime
-      .runPromise(bootstrapEffect)
+    void invoke(COMMANDS.bootstrap, undefined)
       .then((value) => {
         traceRendererBoot("bootstrap-resolved");
         if (!cancelled) setInitial(value);
@@ -71,14 +72,11 @@ const Workbench: Component = () => {
   );
 };
 
-const App: Component = () => {
-  const runtime = createRuntime(DesktopBridgeLive);
-  return (
-    <RuntimeContext value={runtime}>
-      <Toaster />
-      <Workbench />
-    </RuntimeContext>
-  );
-};
+const App: Component = () => (
+  <>
+    <Toaster />
+    <Workbench />
+  </>
+);
 
 export default App;

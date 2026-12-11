@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { objectOnly } from "./ark";
+import { type } from "arktype";
 
 /**
  * Shared contracts between the Electron main process and the sandboxed
@@ -11,76 +12,76 @@ import { Schema } from "effect";
 /* Runtime + preferences                                                      */
 /* -------------------------------------------------------------------------- */
 
-export const RuntimeInfoSchema = Schema.Struct({
-  app: Schema.Struct({
-    name: Schema.NonEmptyString,
-    version: Schema.NonEmptyString,
-    packaged: Schema.Boolean,
-    locale: Schema.NonEmptyString,
-  }),
-  versions: Schema.Struct({
-    electron: Schema.NonEmptyString,
-    chromium: Schema.NonEmptyString,
-    node: Schema.NonEmptyString,
-    v8: Schema.NonEmptyString,
-  }),
-  system: Schema.Struct({
-    platform: Schema.NonEmptyString,
-    arch: Schema.NonEmptyString,
-    release: Schema.NonEmptyString,
-    cpuCount: Schema.Int.check(Schema.isGreaterThan(0)),
-    totalMemoryBytes: Schema.Int.check(Schema.isGreaterThan(0)),
-    timezone: Schema.NonEmptyString,
-  }),
-  security: Schema.Struct({
-    sandbox: Schema.Boolean,
-    contextIsolation: Schema.Boolean,
-    nodeIntegration: Schema.Boolean,
-  }),
+export const RuntimeInfoSchema = type({
+  app: {
+    name: "string >= 1",
+    version: "string >= 1",
+    packaged: "boolean",
+    locale: "string >= 1",
+  },
+  versions: {
+    electron: "string >= 1",
+    chromium: "string >= 1",
+    node: "string >= 1",
+    v8: "string >= 1",
+  },
+  system: {
+    platform: "string >= 1",
+    arch: "string >= 1",
+    release: "string >= 1",
+    cpuCount: "number.integer > 0",
+    totalMemoryBytes: "number.integer > 0",
+    timezone: "string >= 1",
+  },
+  security: {
+    sandbox: "boolean",
+    contextIsolation: "boolean",
+    nodeIntegration: "boolean",
+  },
 });
-export type RuntimeInfo = Schema.Schema.Type<typeof RuntimeInfoSchema>;
+export type RuntimeInfo = typeof RuntimeInfoSchema.infer;
 
-export const ThemeSchema = Schema.Literals(["dark", "light", "system"]);
-export type Theme = Schema.Schema.Type<typeof ThemeSchema>;
+export const ThemeSchema = type("'dark' | 'light' | 'system'");
+export type Theme = typeof ThemeSchema.infer;
 
-export const LocaleSchema = Schema.Literals(["zh-CN", "en-US"]);
-export type Locale = Schema.Schema.Type<typeof LocaleSchema>;
+export const LocaleSchema = type("'zh-CN' | 'en-US'");
+export type Locale = typeof LocaleSchema.infer;
 
-export const ClientTypeSchema = Schema.Literals(["Official", "Bilibili", "txwy", "YoStarEN", "YoStarJP", "YoStarKR"]);
-export type ClientType = Schema.Schema.Type<typeof ClientTypeSchema>;
+export const ClientTypeSchema = type("'Official' | 'Bilibili' | 'txwy' | 'YoStarEN' | 'YoStarJP' | 'YoStarKR'");
+export type ClientType = typeof ClientTypeSchema.infer;
 
-export const TouchModeSchema = Schema.Literals(["minitouch", "maatouch", "adb"]);
-export type TouchMode = Schema.Schema.Type<typeof TouchModeSchema>;
+export const TouchModeSchema = type("'minitouch' | 'maatouch' | 'adb'");
+export type TouchMode = typeof TouchModeSchema.infer;
 
-export const AppSettingsSchema = Schema.Struct({
+export const AppSettingsSchema = type({
   theme: ThemeSchema,
   locale: LocaleSchema,
-  activeCoreId: Schema.optional(Schema.String),
-  adbPath: Schema.String,
+  "activeCoreId?": "string",
+  adbPath: "string",
   clientType: ClientTypeSchema,
   touchMode: TouchModeSchema,
-  connectionConfig: Schema.String,
-  confirmBeforeDownload: Schema.Boolean,
-  notifyOnComplete: Schema.Boolean,
-  closeToTray: Schema.Boolean,
-  developerMode: Schema.Boolean,
+  connectionConfig: "string",
+  confirmBeforeDownload: "boolean",
+  notifyOnComplete: "boolean",
+  closeToTray: "boolean",
+  developerMode: "boolean",
 });
-export type AppSettings = Schema.Schema.Type<typeof AppSettingsSchema>;
+export type AppSettings = typeof AppSettingsSchema.infer;
 
-export const AppSettingsPatchSchema = Schema.Struct({
-  theme: Schema.optional(ThemeSchema),
-  locale: Schema.optional(LocaleSchema),
-  activeCoreId: Schema.optional(Schema.NullOr(Schema.String)),
-  adbPath: Schema.optional(Schema.String),
-  clientType: Schema.optional(ClientTypeSchema),
-  touchMode: Schema.optional(TouchModeSchema),
-  connectionConfig: Schema.optional(Schema.String),
-  confirmBeforeDownload: Schema.optional(Schema.Boolean),
-  notifyOnComplete: Schema.optional(Schema.Boolean),
-  closeToTray: Schema.optional(Schema.Boolean),
-  developerMode: Schema.optional(Schema.Boolean),
-});
-export type AppSettingsPatch = Schema.Schema.Type<typeof AppSettingsPatchSchema>;
+export const AppSettingsPatchSchema = type({
+  "theme?": ThemeSchema,
+  "locale?": LocaleSchema,
+  "activeCoreId?": "string | null",
+  "adbPath?": "string",
+  "clientType?": ClientTypeSchema,
+  "touchMode?": TouchModeSchema,
+  "connectionConfig?": "string",
+  "confirmBeforeDownload?": "boolean",
+  "notifyOnComplete?": "boolean",
+  "closeToTray?": "boolean",
+  "developerMode?": "boolean",
+}).narrow(objectOnly);
+export type AppSettingsPatch = typeof AppSettingsPatchSchema.infer;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
@@ -99,85 +100,85 @@ export const DEFAULT_SETTINGS: AppSettings = {
 /* Core versions                                                              */
 /* -------------------------------------------------------------------------- */
 
-export const CoreSourceSchema = Schema.Literals(["download", "import", "development"]);
-export type CoreSource = Schema.Schema.Type<typeof CoreSourceSchema>;
+export const CoreSourceSchema = type("'download' | 'import' | 'development'");
+export type CoreSource = typeof CoreSourceSchema.infer;
 
-export const CoreChannelSchema = Schema.Literals(["stable", "beta", "alpha", "local"]);
-export type CoreChannel = Schema.Schema.Type<typeof CoreChannelSchema>;
+export const CoreChannelSchema = type("'stable' | 'beta' | 'alpha' | 'local'");
+export type CoreChannel = typeof CoreChannelSchema.infer;
 
-export const CoreStatusSchema = Schema.Literals(["ready", "missing", "broken"]);
-export type CoreStatus = Schema.Schema.Type<typeof CoreStatusSchema>;
+export const CoreStatusSchema = type("'ready' | 'missing' | 'broken'");
+export type CoreStatus = typeof CoreStatusSchema.infer;
 
-export const CoreInfoSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  label: Schema.NonEmptyString,
-  version: Schema.String,
+export const CoreInfoSchema = type({
+  id: "string >= 1",
+  label: "string >= 1",
+  version: "string",
   channel: CoreChannelSchema,
   source: CoreSourceSchema,
-  root: Schema.NonEmptyString,
-  libPath: Schema.NonEmptyString,
-  resourcePath: Schema.NonEmptyString,
-  managed: Schema.Boolean,
+  root: "string >= 1",
+  libPath: "string >= 1",
+  resourcePath: "string >= 1",
+  managed: "boolean",
   status: CoreStatusSchema,
-  sizeBytes: Schema.optional(Schema.Finite),
+  "sizeBytes?": "number",
   /** `resource/version.json` → `last_updated`, absent when unreadable. */
-  resourceStamp: Schema.optional(Schema.String),
+  "resourceStamp?": "string",
 });
-export type CoreInfo = Schema.Schema.Type<typeof CoreInfoSchema>;
+export type CoreInfo = typeof CoreInfoSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Resource updates                                                           */
 /* -------------------------------------------------------------------------- */
 
-export const CoreReleaseCheckSchema = Schema.Struct({
-  current: Schema.optional(Schema.String),
-  latest: Schema.optional(Schema.String),
-  publishedAt: Schema.optional(Schema.Finite),
-  sizeBytes: Schema.optional(Schema.Finite),
-  available: Schema.Boolean,
+export const CoreReleaseCheckSchema = type({
+  "current?": "string",
+  "latest?": "string",
+  "publishedAt?": "number",
+  "sizeBytes?": "number",
+  available: "boolean",
 });
-export type CoreReleaseCheck = Schema.Schema.Type<typeof CoreReleaseCheckSchema>;
+export type CoreReleaseCheck = typeof CoreReleaseCheckSchema.infer;
 
-export const ResourceBackupSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  stamp: Schema.String,
-  createdAt: Schema.Finite,
-  files: Schema.Int,
-  bytes: Schema.Finite,
+export const ResourceBackupSchema = type({
+  id: "string >= 1",
+  stamp: "string",
+  createdAt: "number",
+  files: "number.integer",
+  bytes: "number",
 });
-export type ResourceBackup = Schema.Schema.Type<typeof ResourceBackupSchema>;
+export type ResourceBackup = typeof ResourceBackupSchema.infer;
 
-export const ResourceStatusSchema = Schema.Struct({
-  coreId: Schema.NonEmptyString,
-  stamp: Schema.optional(Schema.String),
-  backups: Schema.Array(ResourceBackupSchema),
+export const ResourceStatusSchema = type({
+  coreId: "string >= 1",
+  "stamp?": "string",
+  backups: ResourceBackupSchema.array().readonly(),
 });
-export type ResourceStatus = Schema.Schema.Type<typeof ResourceStatusSchema>;
+export type ResourceStatus = typeof ResourceStatusSchema.infer;
 
-export const ResourceCheckSchema = Schema.Struct({
-  coreId: Schema.NonEmptyString,
-  local: Schema.optional(Schema.String),
-  remote: Schema.optional(Schema.String),
-  available: Schema.Boolean,
+export const ResourceCheckSchema = type({
+  coreId: "string >= 1",
+  "local?": "string",
+  "remote?": "string",
+  available: "boolean",
 });
-export type ResourceCheck = Schema.Schema.Type<typeof ResourceCheckSchema>;
+export type ResourceCheck = typeof ResourceCheckSchema.infer;
 
-export const CopilotFileSchema = Schema.Struct({
-  filename: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
+export const CopilotFileSchema = type({
+  filename: "string >= 1",
+  name: "string >= 1",
 });
-export type CopilotFile = Schema.Schema.Type<typeof CopilotFileSchema>;
+export type CopilotFile = typeof CopilotFileSchema.infer;
 
 /** The three MaaCore copilot task families. */
-export const CopilotKindSchema = Schema.Literals(["normal", "sss", "paradox"]);
-export type CopilotKind = Schema.Schema.Type<typeof CopilotKindSchema>;
+export const CopilotKindSchema = type("'normal' | 'sss' | 'paradox'");
+export type CopilotKind = typeof CopilotKindSchema.infer;
 
 /** Which difficulties one batch row will attempt; both may be checked. */
-export const CopilotModeSelectionSchema = Schema.Struct({
-  normal: Schema.Boolean,
-  raid: Schema.Boolean,
+export const CopilotModeSelectionSchema = type({
+  normal: "boolean",
+  raid: "boolean",
 });
-export type CopilotModeSelection = Schema.Schema.Type<typeof CopilotModeSelectionSchema>;
+export type CopilotModeSelection = typeof CopilotModeSelectionSchema.infer;
 
 /**
  * One entry of a copilot batch, one row per downloaded file.
@@ -190,38 +191,38 @@ export type CopilotModeSelection = Schema.Schema.Type<typeof CopilotModeSelectio
  * `kind` is optional so a batch saved before type detection still decodes as
  * a normal assignment. SSS and paradox rows keep the plain `enabled` switch.
  */
-export const CopilotItemSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  copilotId: Schema.Finite,
-  filename: Schema.NonEmptyString,
-  stage: Schema.String,
-  title: Schema.String,
-  modes: Schema.optional(CopilotModeSelectionSchema),
+export const CopilotItemSchema = type({
+  id: "string >= 1",
+  copilotId: "number",
+  filename: "string >= 1",
+  stage: "string",
+  title: "string",
+  "modes?": CopilotModeSelectionSchema,
   /** Retired single-mode flag, folded into `modes`. */
-  isRaid: Schema.optional(Schema.Boolean),
-  kind: Schema.optional(CopilotKindSchema),
+  "isRaid?": "boolean",
+  "kind?": CopilotKindSchema,
   /** SSS/paradox switch; a retired normal row uses it only for migration. */
-  enabled: Schema.optional(Schema.Boolean),
+  "enabled?": "boolean",
 });
-export type CopilotItem = Schema.Schema.Type<typeof CopilotItemSchema>;
+export type CopilotItem = typeof CopilotItemSchema.infer;
 
-export const CopilotOperatorSchema = Schema.Struct({
-  name: Schema.String,
-  role: Schema.String,
-  skill: Schema.Int,
-  elite: Schema.optional(Schema.Int),
-  level: Schema.optional(Schema.Int),
-  module: Schema.optional(Schema.Int),
-  potential: Schema.optional(Schema.Int),
+export const CopilotOperatorSchema = type({
+  name: "string",
+  role: "string",
+  skill: "number.integer",
+  "elite?": "number.integer",
+  "level?": "number.integer",
+  "module?": "number.integer",
+  "potential?": "number.integer",
 });
-export type CopilotOperator = Schema.Schema.Type<typeof CopilotOperatorSchema>;
+export type CopilotOperator = typeof CopilotOperatorSchema.infer;
 
 /** An interchangeable operator group; any listed candidate satisfies it. */
-export const CopilotGroupSchema = Schema.Struct({
-  name: Schema.String,
-  operators: Schema.Array(CopilotOperatorSchema),
+export const CopilotGroupSchema = type({
+  name: "string",
+  operators: CopilotOperatorSchema.array().readonly(),
 });
-export type CopilotGroup = Schema.Schema.Type<typeof CopilotGroupSchema>;
+export type CopilotGroup = typeof CopilotGroupSchema.infer;
 
 /**
  * What a downloaded assignment file carries besides its batch entry: the
@@ -229,110 +230,110 @@ export type CopilotGroup = Schema.Schema.Type<typeof CopilotGroupSchema>;
  * version. Kept separate from `CopilotSearchItem` because it comes from the
  * local JSON, not from a PRTS search response.
  */
-export const CopilotDetailSchema = Schema.Struct({
-  details: Schema.String,
-  operators: Schema.Array(CopilotOperatorSchema),
-  groups: Schema.Array(CopilotGroupSchema),
-  minimumRequired: Schema.String,
+export const CopilotDetailSchema = type({
+  details: "string",
+  operators: CopilotOperatorSchema.array().readonly(),
+  groups: CopilotGroupSchema.array().readonly(),
+  minimumRequired: "string",
 });
-export type CopilotDetail = Schema.Schema.Type<typeof CopilotDetailSchema>;
+export type CopilotDetail = typeof CopilotDetailSchema.infer;
 
-export const CopilotSearchItemSchema = Schema.Struct({
-  id: Schema.Finite,
-  title: Schema.String,
-  details: Schema.String,
-  stage: Schema.String,
+export const CopilotSearchItemSchema = type({
+  id: "number",
+  title: "string",
+  details: "string",
+  stage: "string",
   /** Display code from the level catalogue, empty when unknown. */
-  stageCode: Schema.String,
-  difficulty: Schema.Int,
-  operators: Schema.Array(CopilotOperatorSchema),
-  groups: Schema.Array(CopilotGroupSchema),
-  uploader: Schema.String,
-  uploaderId: Schema.String,
-  views: Schema.Finite,
-  hotScore: Schema.Finite,
-  ratingLevel: Schema.Int,
-  minimumRequired: Schema.String,
+  stageCode: "string",
+  difficulty: "number.integer",
+  operators: CopilotOperatorSchema.array().readonly(),
+  groups: CopilotGroupSchema.array().readonly(),
+  uploader: "string",
+  uploaderId: "string",
+  views: "number",
+  hotScore: "number",
+  ratingLevel: "number.integer",
+  minimumRequired: "string",
 });
-export type CopilotSearchItem = Schema.Schema.Type<typeof CopilotSearchItemSchema>;
+export type CopilotSearchItem = typeof CopilotSearchItemSchema.infer;
 
-export const CopilotSearchResultSchema = Schema.Struct({
-  page: Schema.Int,
-  total: Schema.Int,
-  hasNext: Schema.Boolean,
-  items: Schema.Array(CopilotSearchItemSchema),
+export const CopilotSearchResultSchema = type({
+  page: "number.integer",
+  total: "number.integer",
+  hasNext: "boolean",
+  items: CopilotSearchItemSchema.array().readonly(),
 });
-export type CopilotSearchResult = Schema.Schema.Type<typeof CopilotSearchResultSchema>;
+export type CopilotSearchResult = typeof CopilotSearchResultSchema.infer;
 
 /** One PRTS copilot set; the ids are ordered and each is fetched separately. */
-export const CopilotSetSchema = Schema.Struct({
-  id: Schema.Finite,
-  name: Schema.String,
-  description: Schema.String,
-  creator: Schema.String,
-  creatorId: Schema.String,
-  copilotIds: Schema.Array(Schema.Finite),
-  createTime: Schema.String,
-  updateTime: Schema.String,
+export const CopilotSetSchema = type({
+  id: "number",
+  name: "string",
+  description: "string",
+  creator: "string",
+  creatorId: "string",
+  copilotIds: type("number[]").readonly(),
+  createTime: "string",
+  updateTime: "string",
 });
-export type CopilotSet = Schema.Schema.Type<typeof CopilotSetSchema>;
+export type CopilotSet = typeof CopilotSetSchema.infer;
 
-export const CopilotSetSearchResultSchema = Schema.Struct({
-  total: Schema.Int,
-  hasNext: Schema.Boolean,
-  items: Schema.Array(CopilotSetSchema),
+export const CopilotSetSearchResultSchema = type({
+  total: "number.integer",
+  hasNext: "boolean",
+  items: CopilotSetSchema.array().readonly(),
 });
-export type CopilotSetSearchResult = Schema.Schema.Type<typeof CopilotSetSearchResultSchema>;
+export type CopilotSetSearchResult = typeof CopilotSetSearchResultSchema.infer;
 
-export const OperatorEntrySchema = Schema.Struct({
-  id: Schema.String,
+export const OperatorEntrySchema = type({
+  id: "string",
   /** Chinese name; this is what the PRTS `operator` filter expects. */
-  name: Schema.String,
-  nameEn: Schema.String,
-  rarity: Schema.Int,
-  profession: Schema.String,
+  name: "string",
+  nameEn: "string",
+  rarity: "number.integer",
+  profession: "string",
 });
-export type OperatorEntry = Schema.Schema.Type<typeof OperatorEntrySchema>;
+export type OperatorEntry = typeof OperatorEntrySchema.infer;
 
 /**
  * One operator offered by the Roguelike starting-operator picker: the catalogue
  * entry plus whether MAA recommends it for the current theme's opening.
  */
-export const RoguelikeOperatorSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  nameEn: Schema.String,
-  rarity: Schema.Int,
-  profession: Schema.String,
-  recommended: Schema.Boolean,
+export const RoguelikeOperatorSchema = type({
+  id: "string",
+  name: "string",
+  nameEn: "string",
+  rarity: "number.integer",
+  profession: "string",
+  recommended: "boolean",
 });
-export type RoguelikeOperator = Schema.Schema.Type<typeof RoguelikeOperatorSchema>;
+export type RoguelikeOperator = typeof RoguelikeOperatorSchema.infer;
 
 /** A downscaled avatar from the active core's `resource/template/avatar`. */
-export const OperatorAvatarSchema = Schema.Struct({
-  id: Schema.String,
-  dataUrl: Schema.String,
+export const OperatorAvatarSchema = type({
+  id: "string",
+  dataUrl: "string",
 });
-export type OperatorAvatar = Schema.Schema.Type<typeof OperatorAvatarSchema>;
+export type OperatorAvatar = typeof OperatorAvatarSchema.infer;
 
-export const CopilotLevelSchema = Schema.Struct({
-  stageId: Schema.NonEmptyString,
-  code: Schema.String,
-  name: Schema.String,
-  category: Schema.String,
+export const CopilotLevelSchema = type({
+  stageId: "string >= 1",
+  code: "string",
+  name: "string",
+  category: "string",
 });
-export type CopilotLevel = Schema.Schema.Type<typeof CopilotLevelSchema>;
+export type CopilotLevel = typeof CopilotLevelSchema.infer;
 
-export const CopilotOptionsSchema = Schema.Struct({
-  formation: Schema.Boolean,
-  addTrust: Schema.Boolean,
-  ignoreRequirements: Schema.Boolean,
-  useSanityPotion: Schema.Boolean,
-  supportUnitUsage: Schema.Int,
-  loopTimes: Schema.Int,
-  formationIndex: Schema.Int,
+export const CopilotOptionsSchema = type({
+  formation: "boolean",
+  addTrust: "boolean",
+  ignoreRequirements: "boolean",
+  useSanityPotion: "boolean",
+  supportUnitUsage: "number.integer",
+  loopTimes: "number.integer",
+  formationIndex: "number.integer",
 });
-export type CopilotOptions = Schema.Schema.Type<typeof CopilotOptionsSchema>;
+export type CopilotOptions = typeof CopilotOptionsSchema.infer;
 
 export const DEFAULT_COPILOT_OPTIONS: CopilotOptions = {
   formation: true,
@@ -344,530 +345,527 @@ export const DEFAULT_COPILOT_OPTIONS: CopilotOptions = {
   formationIndex: 0,
 };
 
-export const CopilotSetupSchema = Schema.Struct({
-  items: Schema.Array(CopilotItemSchema),
+export const CopilotSetupSchema = type({
+  items: CopilotItemSchema.array().readonly(),
   options: CopilotOptionsSchema,
 });
-export type CopilotSetup = Schema.Schema.Type<typeof CopilotSetupSchema>;
+export type CopilotSetup = typeof CopilotSetupSchema.infer;
 
 export const DEFAULT_COPILOT_SETUP: CopilotSetup = {
   items: [],
   options: DEFAULT_COPILOT_OPTIONS,
 };
 
-export const CopilotResolveResultSchema = Schema.Struct({
-  kind: Schema.Literals(["single", "set"]),
-  title: Schema.String,
-  items: Schema.Array(CopilotItemSchema),
+export const CopilotResolveResultSchema = type({
+  kind: "'single' | 'set'",
+  title: "string",
+  items: CopilotItemSchema.array().readonly(),
 });
-export type CopilotResolveResult = Schema.Schema.Type<typeof CopilotResolveResultSchema>;
+export type CopilotResolveResult = typeof CopilotResolveResultSchema.infer;
 
-export const ResourceApplyResultSchema = Schema.Struct({
-  coreId: Schema.NonEmptyString,
-  stamp: Schema.String,
-  files: Schema.Int,
-  bytes: Schema.Finite,
-  backupId: Schema.optional(Schema.String),
+export const ResourceApplyResultSchema = type({
+  coreId: "string >= 1",
+  stamp: "string",
+  files: "number.integer",
+  bytes: "number",
+  "backupId?": "string",
 });
-export type ResourceApplyResult = Schema.Schema.Type<typeof ResourceApplyResultSchema>;
+export type ResourceApplyResult = typeof ResourceApplyResultSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Devices                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const DeviceProfileSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-  address: Schema.NonEmptyString,
-  adbPath: Schema.String,
-  config: Schema.String,
+export const DeviceProfileSchema = type({
+  id: "string >= 1",
+  name: "string >= 1",
+  address: "string >= 1",
+  adbPath: "string",
+  config: "string",
   clientType: ClientTypeSchema,
-  remark: Schema.String,
-  uuid: Schema.optional(Schema.String),
-  activePlanId: Schema.optional(Schema.String),
-  createdAt: Schema.Finite,
-  lastConnectedAt: Schema.optional(Schema.Finite),
+  remark: "string",
+  "uuid?": "string",
+  "activePlanId?": "string",
+  createdAt: "number",
+  "lastConnectedAt?": "number",
 });
-export type DeviceProfile = Schema.Schema.Type<typeof DeviceProfileSchema>;
+export type DeviceProfile = typeof DeviceProfileSchema.infer;
 
-export const DeviceDraftSchema = Schema.Struct({
-  name: Schema.String,
-  address: Schema.NonEmptyString,
-  adbPath: Schema.String,
-  config: Schema.String,
+export const DeviceDraftSchema = type({
+  name: "string",
+  address: "string >= 1",
+  adbPath: "string",
+  config: "string",
   clientType: ClientTypeSchema,
-  remark: Schema.String,
+  remark: "string",
 });
-export type DeviceDraft = Schema.Schema.Type<typeof DeviceDraftSchema>;
+export type DeviceDraft = typeof DeviceDraftSchema.infer;
 
-export const DeviceUpdateSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  patch: Schema.Struct({
-    name: Schema.optional(Schema.String),
-    address: Schema.optional(Schema.NonEmptyString),
-    adbPath: Schema.optional(Schema.String),
-    config: Schema.optional(Schema.String),
-    clientType: Schema.optional(ClientTypeSchema),
-    remark: Schema.optional(Schema.String),
-  }),
+const DevicePatchSchema = type({
+  "name?": "string",
+  "address?": "string >= 1",
+  "adbPath?": "string",
+  "config?": "string",
+  "clientType?": ClientTypeSchema,
+  "remark?": "string",
+}).narrow(objectOnly);
+
+export const DeviceUpdateSchema = type({
+  id: "string >= 1",
+  patch: DevicePatchSchema,
 });
-export type DeviceUpdate = Schema.Schema.Type<typeof DeviceUpdateSchema>;
+export type DeviceUpdate = typeof DeviceUpdateSchema.infer;
 
-export const DeviceStatusSchema = Schema.Literals(["offline", "connecting", "online", "running", "error"]);
-export type DeviceStatus = Schema.Schema.Type<typeof DeviceStatusSchema>;
+export const DeviceStatusSchema = type("'offline' | 'connecting' | 'online' | 'running' | 'error'");
+export type DeviceStatus = typeof DeviceStatusSchema.infer;
 
-export const ResolutionSchema = Schema.Struct({
-  width: Schema.Int,
-  height: Schema.Int,
+export const ResolutionSchema = type({
+  width: "number.integer",
+  height: "number.integer",
 });
 
-export const ScreencapCostSchema = Schema.Struct({
-  min: Schema.Finite,
-  avg: Schema.Finite,
-  max: Schema.Finite,
+export const ScreencapCostSchema = type({
+  min: "number",
+  avg: "number",
+  max: "number",
 });
-export type ScreencapCost = Schema.Schema.Type<typeof ScreencapCostSchema>;
-export type Resolution = Schema.Schema.Type<typeof ResolutionSchema>;
+export type ScreencapCost = typeof ScreencapCostSchema.infer;
+export type Resolution = typeof ResolutionSchema.infer;
 
-export const DeviceViewSchema = Schema.Struct({
+export const DeviceViewSchema = type({
   profile: DeviceProfileSchema,
   status: DeviceStatusSchema,
-  engineVersion: Schema.optional(Schema.String),
-  resolution: Schema.optional(ResolutionSchema),
-  screencapCost: Schema.optional(ScreencapCostSchema),
-  lastError: Schema.optional(Schema.String),
+  "engineVersion?": "string",
+  "resolution?": ResolutionSchema,
+  "screencapCost?": ScreencapCostSchema,
+  "lastError?": "string",
 });
-export type DeviceView = Schema.Schema.Type<typeof DeviceViewSchema>;
+export type DeviceView = typeof DeviceViewSchema.infer;
 
 /**
  * Emulator family detected from the ADB serial. It only drives the suggested
  * MaaCore connection config; any ADB endpoint can still be added manually.
  */
-export const EmulatorKindSchema = Schema.Literals(["mumu", "nox", "generic"]);
-export type EmulatorKind = Schema.Schema.Type<typeof EmulatorKindSchema>;
+export const EmulatorKindSchema = type("'mumu' | 'nox' | 'generic'");
+export type EmulatorKind = typeof EmulatorKindSchema.infer;
 
-export const DiscoveredDeviceSchema = Schema.Struct({
-  serial: Schema.NonEmptyString,
-  state: Schema.String,
-  model: Schema.optional(Schema.String),
-  name: Schema.String,
+export const DiscoveredDeviceSchema = type({
+  serial: "string >= 1",
+  state: "string",
+  "model?": "string",
+  name: "string",
   emulator: EmulatorKindSchema,
-  config: Schema.String,
+  config: "string",
 });
-export type DiscoveredDevice = Schema.Schema.Type<typeof DiscoveredDeviceSchema>;
+export type DiscoveredDevice = typeof DiscoveredDeviceSchema.infer;
 
-export const DeviceDiscoverySchema = Schema.Struct({
-  adbPath: Schema.String,
-  devices: Schema.Array(DiscoveredDeviceSchema),
-  warning: Schema.optional(Schema.String),
+export const DeviceDiscoverySchema = type({
+  adbPath: "string",
+  devices: DiscoveredDeviceSchema.array().readonly(),
+  "warning?": "string",
 });
-export type DeviceDiscovery = Schema.Schema.Type<typeof DeviceDiscoverySchema>;
+export type DeviceDiscovery = typeof DeviceDiscoverySchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Task plans                                                                 */
 /* -------------------------------------------------------------------------- */
 
-export const TaskTypeSchema = Schema.Literals([
-  "StartUp",
-  "Fight",
-  "Recruit",
-  "Infrast",
-  "Mall",
-  "Award",
-  "Roguelike",
-  "Reclamation",
-  "Copilot",
-  "SSSCopilot",
-  "ParadoxCopilot",
-  "Depot",
-  "OperBox",
-  "Custom",
-  "SingleStep",
-  "VideoRecognition",
-  "CloseDown",
-]);
-export type TaskType = Schema.Schema.Type<typeof TaskTypeSchema>;
+export const TaskTypeSchema = type(
+  "'StartUp' | 'Fight' | 'Recruit' | 'Infrast' | 'Mall' | 'Award' | 'Roguelike' | 'Reclamation' | 'Copilot' | 'SSSCopilot' | 'ParadoxCopilot' | 'Depot' | 'OperBox' | 'Custom' | 'SingleStep' | 'VideoRecognition' | 'CloseDown'",
+);
+export type TaskType = typeof TaskTypeSchema.infer;
 
-export const TaskConfigSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
+export const TaskConfigSchema = type({
+  id: "string >= 1",
   type: TaskTypeSchema,
-  enabled: Schema.Boolean,
-  name: Schema.String,
-  params: Schema.Record(Schema.String, Schema.Unknown),
-  createdAt: Schema.Finite,
+  enabled: "boolean",
+  name: "string",
+  params: type("Record<string, unknown>").narrow(objectOnly),
+  createdAt: "number",
 });
-export type TaskConfig = Schema.Schema.Type<typeof TaskConfigSchema>;
+export type TaskConfig = typeof TaskConfigSchema.infer;
 
-export const TaskPlanSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  deviceId: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-  tasks: Schema.Array(TaskConfigSchema),
-  createdAt: Schema.Finite,
-  updatedAt: Schema.Finite,
+export const TaskPlanSchema = type({
+  id: "string >= 1",
+  deviceId: "string >= 1",
+  name: "string >= 1",
+  tasks: TaskConfigSchema.array().readonly(),
+  createdAt: "number",
+  updatedAt: "number",
 });
-export type TaskPlan = Schema.Schema.Type<typeof TaskPlanSchema>;
+export type TaskPlan = typeof TaskPlanSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Engine + runs                                                              */
 /* -------------------------------------------------------------------------- */
 
-export const EnginePhaseSchema = Schema.Literals(["idle", "starting", "ready", "running", "crashed", "stopped"]);
-export type EnginePhase = Schema.Schema.Type<typeof EnginePhaseSchema>;
+export const EnginePhaseSchema = type("'idle' | 'starting' | 'ready' | 'running' | 'crashed' | 'stopped'");
+export type EnginePhase = typeof EnginePhaseSchema.infer;
 
-export const EngineInfoSchema = Schema.Struct({
+export const EngineInfoSchema = type({
   phase: EnginePhaseSchema,
-  coreId: Schema.optional(Schema.String),
-  coreVersion: Schema.optional(Schema.String),
-  sessionCount: Schema.Int,
-  message: Schema.optional(Schema.String),
+  "coreId?": "string",
+  "coreVersion?": "string",
+  sessionCount: "number.integer",
+  "message?": "string",
 });
-export type EngineInfo = Schema.Schema.Type<typeof EngineInfoSchema>;
+export type EngineInfo = typeof EngineInfoSchema.infer;
 
 export const DEFAULT_ENGINE_INFO: EngineInfo = {
   phase: "idle",
   sessionCount: 0,
 };
 
-export const RunStatusSchema = Schema.Literals(["idle", "preparing", "running", "completed", "stopped", "failed"]);
-export type RunStatus = Schema.Schema.Type<typeof RunStatusSchema>;
+export const RunStatusSchema = type("'idle' | 'preparing' | 'running' | 'completed' | 'stopped' | 'failed'");
+export type RunStatus = typeof RunStatusSchema.infer;
 
-export const RunTaskStatusSchema = Schema.Literals(["pending", "running", "completed", "stopped", "failed"]);
-export type RunTaskStatus = Schema.Schema.Type<typeof RunTaskStatusSchema>;
+export const RunTaskStatusSchema = type("'pending' | 'running' | 'completed' | 'stopped' | 'failed'");
+export type RunTaskStatus = typeof RunTaskStatusSchema.infer;
 
-export const RunTaskStateSchema = Schema.Struct({
-  taskId: Schema.Finite,
-  configId: Schema.String,
+export const RunTaskStateSchema = type({
+  taskId: "number",
+  configId: "string",
   type: TaskTypeSchema,
-  name: Schema.String,
+  name: "string",
   status: RunTaskStatusSchema,
-  startedAt: Schema.optional(Schema.Finite),
-  endedAt: Schema.optional(Schema.Finite),
-  message: Schema.optional(Schema.String),
+  "startedAt?": "number",
+  "endedAt?": "number",
+  "message?": "string",
 });
-export type RunTaskState = Schema.Schema.Type<typeof RunTaskStateSchema>;
+export type RunTaskState = typeof RunTaskStateSchema.infer;
 
-export const RunSnapshotSchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  deviceId: Schema.NonEmptyString,
+export const RunSnapshotSchema = type({
+  id: "string >= 1",
+  deviceId: "string >= 1",
   /** Absent for a standalone run such as the copilot tab. */
-  planId: Schema.optional(Schema.NonEmptyString),
+  "planId?": "string >= 1",
   status: RunStatusSchema,
-  startedAt: Schema.Finite,
-  endedAt: Schema.optional(Schema.Finite),
-  tasks: Schema.Array(RunTaskStateSchema),
-  currentTaskId: Schema.optional(Schema.Finite),
-  message: Schema.optional(Schema.String),
+  startedAt: "number",
+  "endedAt?": "number",
+  tasks: RunTaskStateSchema.array().readonly(),
+  "currentTaskId?": "number",
+  "message?": "string",
 });
-export type RunSnapshot = Schema.Schema.Type<typeof RunSnapshotSchema>;
+export type RunSnapshot = typeof RunSnapshotSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Run history + schedules                                                     */
 /* -------------------------------------------------------------------------- */
 
-export const RunHistoryTaskSchema = Schema.Struct({
+export const RunHistoryTaskSchema = type({
   type: TaskTypeSchema,
-  name: Schema.String,
+  name: "string",
   status: RunTaskStatusSchema,
-  startedAt: Schema.optional(Schema.Finite),
-  endedAt: Schema.optional(Schema.Finite),
+  "startedAt?": "number",
+  "endedAt?": "number",
 });
-export type RunHistoryTask = Schema.Schema.Type<typeof RunHistoryTaskSchema>;
+export type RunHistoryTask = typeof RunHistoryTaskSchema.infer;
 
-export const RunHistoryEntrySchema = Schema.Struct({
-  id: Schema.NonEmptyString,
-  deviceId: Schema.NonEmptyString,
-  deviceName: Schema.String,
-  planId: Schema.optional(Schema.NonEmptyString),
-  planName: Schema.optional(Schema.String),
+export const RunHistoryEntrySchema = type({
+  id: "string >= 1",
+  deviceId: "string >= 1",
+  deviceName: "string",
+  "planId?": "string >= 1",
+  "planName?": "string",
   /** Terminal status only: completed, stopped or failed. */
   status: RunStatusSchema,
-  startedAt: Schema.Finite,
-  endedAt: Schema.Finite,
-  tasks: Schema.Array(RunHistoryTaskSchema),
+  startedAt: "number",
+  endedAt: "number",
+  tasks: RunHistoryTaskSchema.array().readonly(),
 });
-export type RunHistoryEntry = Schema.Schema.Type<typeof RunHistoryEntrySchema>;
+export type RunHistoryEntry = typeof RunHistoryEntrySchema.infer;
 
-export const RunDayStatSchema = Schema.Struct({
+export const RunDayStatSchema = type({
   /** Local calendar day, YYYY-MM-DD. */
-  date: Schema.String,
-  total: Schema.Int,
-  completed: Schema.Int,
-  failed: Schema.Int,
+  date: "string",
+  total: "number.integer",
+  completed: "number.integer",
+  failed: "number.integer",
 });
-export type RunDayStat = Schema.Schema.Type<typeof RunDayStatSchema>;
+export type RunDayStat = typeof RunDayStatSchema.infer;
 
-export const RunTaskStatSchema = Schema.Struct({
+export const RunTaskStatSchema = type({
   type: TaskTypeSchema,
-  total: Schema.Int,
-  completed: Schema.Int,
-  failed: Schema.Int,
+  total: "number.integer",
+  completed: "number.integer",
+  failed: "number.integer",
 });
-export type RunTaskStat = Schema.Schema.Type<typeof RunTaskStatSchema>;
+export type RunTaskStat = typeof RunTaskStatSchema.infer;
 
-export const RunStatsSchema = Schema.Struct({
-  total: Schema.Int,
-  completed: Schema.Int,
-  failed: Schema.Int,
-  stopped: Schema.Int,
-  today: Schema.Int,
-  totalDurationMs: Schema.Finite,
-  byDay: Schema.Array(RunDayStatSchema),
-  byTask: Schema.Array(RunTaskStatSchema),
+export const RunStatsSchema = type({
+  total: "number.integer",
+  completed: "number.integer",
+  failed: "number.integer",
+  stopped: "number.integer",
+  today: "number.integer",
+  totalDurationMs: "number",
+  byDay: RunDayStatSchema.array().readonly(),
+  byTask: RunTaskStatSchema.array().readonly(),
 });
-export type RunStats = Schema.Schema.Type<typeof RunStatsSchema>;
+export type RunStats = typeof RunStatsSchema.infer;
 
-export const RunHistorySchema = Schema.Struct({
-  entries: Schema.Array(RunHistoryEntrySchema),
+export const RunHistorySchema = type({
+  entries: RunHistoryEntrySchema.array().readonly(),
   stats: RunStatsSchema,
 });
-export type RunHistory = Schema.Schema.Type<typeof RunHistorySchema>;
+export type RunHistory = typeof RunHistorySchema.infer;
 
 /**
  * A daily schedule for one device. The main process checks it while it runs;
  * planId falls back to the device's active plan when absent.
  */
-export const ScheduleSchema = Schema.Struct({
-  deviceId: Schema.NonEmptyString,
-  planId: Schema.optional(Schema.NonEmptyString),
-  enabled: Schema.Boolean,
+export const ScheduleSchema = type({
+  deviceId: "string >= 1",
+  "planId?": "string >= 1",
+  enabled: "boolean",
   /** Local time in 24h HH:mm form. */
-  time: Schema.String,
+  time: "string",
   /** JavaScript weekday numbers: Sunday = 0. */
-  weekdays: Schema.Array(Schema.Int),
-  lastTriggeredAt: Schema.optional(Schema.Finite),
-  lastStatus: Schema.optional(Schema.Literals(["started", "skipped", "failed"])),
-  lastMessage: Schema.optional(Schema.String),
+  weekdays: type("number.integer[]").readonly(),
+  "lastTriggeredAt?": "number",
+  "lastStatus?": "'started' | 'skipped' | 'failed'",
+  "lastMessage?": "string",
 });
-export type Schedule = Schema.Schema.Type<typeof ScheduleSchema>;
+export type Schedule = typeof ScheduleSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Tools: recruitment, operator box and depot                                 */
 /* -------------------------------------------------------------------------- */
 
-export const RecruitmentTagSchema = Schema.Struct({
+export const RecruitmentTagSchema = type({
   /** Chinese tag as stored in recruitment.json; also the key the game uses. */
-  name: Schema.String,
-  nameEn: Schema.String,
+  name: "string",
+  nameEn: "string",
 });
-export type RecruitmentTag = Schema.Schema.Type<typeof RecruitmentTagSchema>;
+export type RecruitmentTag = typeof RecruitmentTagSchema.infer;
 
-export const RecruitmentOperatorSchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  nameEn: Schema.String,
-  rarity: Schema.Int,
-  tags: Schema.Array(Schema.String),
+export const RecruitmentOperatorSchema = type({
+  id: "string",
+  name: "string",
+  nameEn: "string",
+  rarity: "number.integer",
+  tags: type("string[]").readonly(),
 });
-export type RecruitmentOperator = Schema.Schema.Type<typeof RecruitmentOperatorSchema>;
+export type RecruitmentOperator = typeof RecruitmentOperatorSchema.infer;
 
-export const RecruitmentDataSchema = Schema.Struct({
-  coreId: Schema.NonEmptyString,
-  tags: Schema.Array(RecruitmentTagSchema),
-  operators: Schema.Array(RecruitmentOperatorSchema),
-  updatedAt: Schema.Finite,
+export const RecruitmentDataSchema = type({
+  coreId: "string >= 1",
+  tags: RecruitmentTagSchema.array().readonly(),
+  operators: RecruitmentOperatorSchema.array().readonly(),
+  updatedAt: "number",
 });
-export type RecruitmentData = Schema.Schema.Type<typeof RecruitmentDataSchema>;
+export type RecruitmentData = typeof RecruitmentDataSchema.infer;
 
-export const OperBoxEntrySchema = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  nameEn: Schema.String,
-  rarity: Schema.Int,
-  own: Schema.Boolean,
-  elite: Schema.optional(Schema.Int),
-  level: Schema.optional(Schema.Int),
-  potential: Schema.optional(Schema.Int),
+export const OperBoxEntrySchema = type({
+  id: "string",
+  name: "string",
+  nameEn: "string",
+  rarity: "number.integer",
+  own: "boolean",
+  "elite?": "number.integer",
+  "level?": "number.integer",
+  "potential?": "number.integer",
 });
-export type OperBoxEntry = Schema.Schema.Type<typeof OperBoxEntrySchema>;
+export type OperBoxEntry = typeof OperBoxEntrySchema.infer;
 
-export const OperBoxSnapshotSchema = Schema.Struct({
-  updatedAt: Schema.Finite,
-  done: Schema.Boolean,
-  entries: Schema.Array(OperBoxEntrySchema),
+export const OperBoxSnapshotSchema = type({
+  updatedAt: "number",
+  done: "boolean",
+  entries: OperBoxEntrySchema.array().readonly(),
 });
-export type OperBoxSnapshot = Schema.Schema.Type<typeof OperBoxSnapshotSchema>;
+export type OperBoxSnapshot = typeof OperBoxSnapshotSchema.infer;
 
-export const DepotItemSchema = Schema.Struct({
-  itemId: Schema.String,
-  name: Schema.String,
-  count: Schema.Int,
-  group: Schema.String,
+export const DepotItemSchema = type({
+  itemId: "string",
+  name: "string",
+  count: "number.integer",
+  group: "string",
 });
-export type DepotItem = Schema.Schema.Type<typeof DepotItemSchema>;
+export type DepotItem = typeof DepotItemSchema.infer;
 
-export const DepotSnapshotSchema = Schema.Struct({
-  updatedAt: Schema.Finite,
-  done: Schema.Boolean,
-  items: Schema.Array(DepotItemSchema),
+export const DepotSnapshotSchema = type({
+  updatedAt: "number",
+  done: "boolean",
+  items: DepotItemSchema.array().readonly(),
 });
-export type DepotSnapshot = Schema.Schema.Type<typeof DepotSnapshotSchema>;
+export type DepotSnapshot = typeof DepotSnapshotSchema.infer;
 
-export const ToolSnapshotSchema = Schema.Struct({
-  operbox: Schema.optional(OperBoxSnapshotSchema),
-  depot: Schema.optional(DepotSnapshotSchema),
-});
-export type ToolSnapshot = Schema.Schema.Type<typeof ToolSnapshotSchema>;
+export const ToolSnapshotSchema = type({
+  "operbox?": OperBoxSnapshotSchema,
+  "depot?": DepotSnapshotSchema,
+}).narrow(objectOnly);
+export type ToolSnapshot = typeof ToolSnapshotSchema.infer;
 
-export const ToolsStateSchema = Schema.Record(Schema.String, ToolSnapshotSchema);
-export type ToolsState = Schema.Schema.Type<typeof ToolsStateSchema>;
+export const ToolsStateSchema = type({ "[string]": ToolSnapshotSchema }).narrow(objectOnly);
+export type ToolsState = typeof ToolsStateSchema.infer;
 
-export const ToolKindSchema = Schema.Literals(["operbox", "depot"]);
-export type ToolKind = Schema.Schema.Type<typeof ToolKindSchema>;
+export const ToolKindSchema = type("'operbox' | 'depot'");
+export type ToolKind = typeof ToolKindSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Logs + diagnostics                                                         */
 /* -------------------------------------------------------------------------- */
 
-export const LogEntrySchema = Schema.Struct({
-  at: Schema.Finite,
-  level: Schema.Literals(["debug", "info", "warn", "error", "success"]),
-  message: Schema.String,
+export const LogEntrySchema = type({
+  at: "number",
+  level: "'debug' | 'info' | 'warn' | 'error' | 'success'",
+  message: "string",
 });
-export type LogEntry = Schema.Schema.Type<typeof LogEntrySchema>;
+export type LogEntry = typeof LogEntrySchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* Bootstrap + live events                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const BootstrapSchema = Schema.Struct({
+export const BootstrapSchema = type({
   runtime: RuntimeInfoSchema,
   settings: AppSettingsSchema,
-  cores: Schema.Array(CoreInfoSchema),
-  devices: Schema.Array(DeviceViewSchema),
-  plans: Schema.Array(TaskPlanSchema),
+  cores: CoreInfoSchema.array().readonly(),
+  devices: DeviceViewSchema.array().readonly(),
+  plans: TaskPlanSchema.array().readonly(),
   engine: EngineInfoSchema,
   copilot: CopilotSetupSchema,
   history: RunHistorySchema,
-  schedules: Schema.Array(ScheduleSchema),
+  schedules: ScheduleSchema.array().readonly(),
   tools: ToolsStateSchema,
 });
-export type Bootstrap = Schema.Schema.Type<typeof BootstrapSchema>;
+export type Bootstrap = typeof BootstrapSchema.infer;
 
-export const CoreCallbackEventSchema = Schema.TaggedStruct("core-callback", {
-  sessionId: Schema.String,
-  deviceId: Schema.String,
-  msg: Schema.Int,
-  payload: Schema.Unknown,
-  raw: Schema.String,
-  at: Schema.Finite,
+export const CoreCallbackEventSchema = type({
+  _tag: "'core-callback'",
+  sessionId: "string",
+  deviceId: "string",
+  msg: "number.integer",
+  payload: "unknown",
+  raw: "string",
+  at: "number",
 });
-export type CoreCallbackEvent = Schema.Schema.Type<typeof CoreCallbackEventSchema>;
+export type CoreCallbackEvent = typeof CoreCallbackEventSchema.infer;
 
-export const RunUpdatedEventSchema = Schema.TaggedStruct("run-updated", {
+export const RunUpdatedEventSchema = type({
+  _tag: "'run-updated'",
   run: RunSnapshotSchema,
 });
-export const DeviceUpdatedEventSchema = Schema.TaggedStruct("device-updated", {
+export const DeviceUpdatedEventSchema = type({
+  _tag: "'device-updated'",
   device: DeviceViewSchema,
 });
-export const EngineUpdatedEventSchema = Schema.TaggedStruct("engine-updated", {
+export const EngineUpdatedEventSchema = type({
+  _tag: "'engine-updated'",
   engine: EngineInfoSchema,
 });
-export const CoresUpdatedEventSchema = Schema.TaggedStruct("cores-updated", {
-  cores: Schema.Array(CoreInfoSchema),
+export const CoresUpdatedEventSchema = type({
+  _tag: "'cores-updated'",
+  cores: CoreInfoSchema.array().readonly(),
 });
-export const PlansUpdatedEventSchema = Schema.TaggedStruct("plans-updated", {
-  plans: Schema.Array(TaskPlanSchema),
+export const PlansUpdatedEventSchema = type({
+  _tag: "'plans-updated'",
+  plans: TaskPlanSchema.array().readonly(),
 });
-export const CopilotUpdatedEventSchema = Schema.TaggedStruct("copilot-updated", {
+export const CopilotUpdatedEventSchema = type({
+  _tag: "'copilot-updated'",
   copilot: CopilotSetupSchema,
 });
-export const SettingsUpdatedEventSchema = Schema.TaggedStruct("settings-updated", {
+export const SettingsUpdatedEventSchema = type({
+  _tag: "'settings-updated'",
   settings: AppSettingsSchema,
 });
-export const HistoryUpdatedEventSchema = Schema.TaggedStruct("history-updated", {
+export const HistoryUpdatedEventSchema = type({
+  _tag: "'history-updated'",
   history: RunHistorySchema,
 });
-export const SchedulesUpdatedEventSchema = Schema.TaggedStruct("schedules-updated", {
-  schedules: Schema.Array(ScheduleSchema),
+export const SchedulesUpdatedEventSchema = type({
+  _tag: "'schedules-updated'",
+  schedules: ScheduleSchema.array().readonly(),
 });
-export const ToolsUpdatedEventSchema = Schema.TaggedStruct("tools-updated", {
-  deviceId: Schema.NonEmptyString,
+export const ToolsUpdatedEventSchema = type({
+  _tag: "'tools-updated'",
+  deviceId: "string >= 1",
   snapshot: ToolSnapshotSchema,
 });
-export const LogEventSchema = Schema.TaggedStruct("log", {
-  level: Schema.Literals(["debug", "info", "warn", "error"]),
-  message: Schema.String,
-  at: Schema.Finite,
+export const LogEventSchema = type({
+  _tag: "'log'",
+  level: "'debug' | 'info' | 'warn' | 'error'",
+  message: "string",
+  at: "number",
 });
-export const ToastEventSchema = Schema.TaggedStruct("toast", {
-  kind: Schema.Literals(["info", "success", "warning", "error"]),
-  title: Schema.String,
-  message: Schema.optional(Schema.String),
+export const ToastEventSchema = type({
+  _tag: "'toast'",
+  kind: "'info' | 'success' | 'warning' | 'error'",
+  title: "string",
+  "message?": "string",
 });
-export const DownloadProgressEventSchema = Schema.TaggedStruct("download-progress", {
-  phase: Schema.Literals(["metadata", "downloading", "extracting", "installing", "done", "failed"]),
-  received: Schema.Finite,
-  total: Schema.Finite,
-  message: Schema.optional(Schema.String),
+export const DownloadProgressEventSchema = type({
+  _tag: "'download-progress'",
+  phase: "'metadata' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed'",
+  received: "number",
+  total: "number",
+  "message?": "string",
   /** Which operation the bar belongs to; the renderer keeps two bars. */
-  source: Schema.optional(Schema.Literals(["core", "resource"])),
+  "source?": "'core' | 'resource'",
 });
 
-export type DownloadProgress = Schema.Schema.Type<typeof DownloadProgressEventSchema>;
+export type DownloadProgress = typeof DownloadProgressEventSchema.infer;
 
-export const MaaxEventSchema = Schema.Union([
-  CoreCallbackEventSchema,
-  RunUpdatedEventSchema,
-  DeviceUpdatedEventSchema,
-  EngineUpdatedEventSchema,
-  CoresUpdatedEventSchema,
-  PlansUpdatedEventSchema,
-  CopilotUpdatedEventSchema,
-  SettingsUpdatedEventSchema,
-  HistoryUpdatedEventSchema,
-  SchedulesUpdatedEventSchema,
-  ToolsUpdatedEventSchema,
-  LogEventSchema,
-  ToastEventSchema,
-  DownloadProgressEventSchema,
-]);
-export type MaaxEvent = Schema.Schema.Type<typeof MaaxEventSchema>;
+export const MaaxEventSchema = CoreCallbackEventSchema.or(RunUpdatedEventSchema)
+  .or(DeviceUpdatedEventSchema)
+  .or(EngineUpdatedEventSchema)
+  .or(CoresUpdatedEventSchema)
+  .or(PlansUpdatedEventSchema)
+  .or(CopilotUpdatedEventSchema)
+  .or(SettingsUpdatedEventSchema)
+  .or(HistoryUpdatedEventSchema)
+  .or(SchedulesUpdatedEventSchema)
+  .or(ToolsUpdatedEventSchema)
+  .or(LogEventSchema)
+  .or(ToastEventSchema)
+  .or(DownloadProgressEventSchema);
+export type MaaxEvent = typeof MaaxEventSchema.infer;
 
 /* -------------------------------------------------------------------------- */
 /* IPC envelope                                                               */
 /* -------------------------------------------------------------------------- */
 
-export const IpcErrorSchema = Schema.Struct({
-  tag: Schema.String,
-  message: Schema.String,
-  detail: Schema.optional(Schema.String),
+export const IpcErrorSchema = type({
+  tag: "string",
+  message: "string",
+  "detail?": "string",
 });
-export type IpcError = Schema.Schema.Type<typeof IpcErrorSchema>;
+export type IpcError = typeof IpcErrorSchema.infer;
 
-export const IpcSuccessSchema = Schema.Struct({
-  ok: Schema.Literal(true),
-  value: Schema.Unknown,
+export const IpcSuccessSchema = type({
+  ok: "true",
+  value: "unknown",
 });
 
-export const IpcFailureSchema = Schema.Struct({
-  ok: Schema.Literal(false),
+export const IpcFailureSchema = type({
+  ok: "false",
   error: IpcErrorSchema,
 });
 
-export const IpcEnvelopeSchema = Schema.Union([IpcSuccessSchema, IpcFailureSchema]);
-export type IpcEnvelope = Schema.Schema.Type<typeof IpcEnvelopeSchema>;
+export const IpcEnvelopeSchema = IpcSuccessSchema.or(IpcFailureSchema);
+export type IpcEnvelope = typeof IpcEnvelopeSchema.infer;
 
-export const StageCatalogEntrySchema = Schema.Struct({
-  value: Schema.String,
-  label: Schema.String,
-  group: Schema.String,
-  groupLabel: Schema.String,
-  tip: Schema.optional(Schema.String),
+export const StageCatalogEntrySchema = type({
+  value: "string",
+  label: "string",
+  group: "string",
+  groupLabel: "string",
+  "tip?": "string",
 });
-export type StageCatalogEntry = Schema.Schema.Type<typeof StageCatalogEntrySchema>;
+export type StageCatalogEntry = typeof StageCatalogEntrySchema.infer;
 
-export const StageCatalogSchema = Schema.Struct({
-  entries: Schema.Array(StageCatalogEntrySchema),
-  updatedAt: Schema.Finite,
-  warning: Schema.optional(Schema.String),
+export const StageCatalogSchema = type({
+  entries: StageCatalogEntrySchema.array().readonly(),
+  updatedAt: "number",
+  "warning?": "string",
 });
-export type StageCatalog = Schema.Schema.Type<typeof StageCatalogSchema>;
+export type StageCatalog = typeof StageCatalogSchema.infer;
 
-export const ScreenshotSchema = Schema.Struct({
-  png: Schema.Uint8Array,
-  width: Schema.Int,
-  height: Schema.Int,
-  durationMs: Schema.Finite,
+export const ScreenshotSchema = type({
+  png: "Uint8Array",
+  width: "number.integer",
+  height: "number.integer",
+  durationMs: "number",
 });
-export type Screenshot = Schema.Schema.Type<typeof ScreenshotSchema>;
+export type Screenshot = typeof ScreenshotSchema.infer;

@@ -1,5 +1,3 @@
-import { Context, Layer } from "effect";
-import { app } from "electron";
 import { join } from "node:path";
 
 export interface AppPathInfo {
@@ -20,29 +18,30 @@ export interface AppPathInfo {
   readonly toolsFile: string;
 }
 
-export class AppPaths extends Context.Service<AppPaths, AppPathInfo>()("maax/AppPaths") {}
-
-export const AppPathsLive = Layer.succeed(
-  AppPaths,
-  (() => {
-    const userData = app.getPath("userData");
-    const maaDir = join(userData, "maa");
-    return {
-      userData,
-      configDir: join(userData, "config"),
-      coresDir: join(userData, "cores"),
-      coresFile: join(userData, "config", "cores.json"),
-      settingsFile: join(userData, "config", "settings.json"),
-      workspaceFile: join(userData, "config", "workspace.json"),
-      logsDir: join(userData, "logs"),
-      maaDir,
-      cacheDir: join(userData, "cache"),
-      resourceBackupsDir: join(userData, "resource-backups"),
-      copilotDir: join(userData, "copilot"),
-      copilotSetupFile: join(userData, "config", "copilot.json"),
-      historyFile: join(userData, "config", "history.json"),
-      schedulesFile: join(userData, "config", "schedules.json"),
-      toolsFile: join(userData, "config", "tools.json"),
-    };
-  })(),
-);
+/**
+ * Derive every directory the app writes to from the Electron userData root.
+ *
+ * The Electron lookup stays at the composition root (`app.getPath("userData")`)
+ * so this stays a pure function: tests pass a temp directory and nothing here
+ * depends on Electron being available.
+ */
+export const createPaths = (userData: string): AppPathInfo => {
+  const maaDir = join(userData, "maa");
+  return {
+    userData,
+    configDir: join(userData, "config"),
+    coresDir: join(userData, "cores"),
+    coresFile: join(userData, "config", "cores.json"),
+    settingsFile: join(userData, "config", "settings.json"),
+    workspaceFile: join(userData, "config", "workspace.json"),
+    logsDir: join(userData, "logs"),
+    maaDir,
+    cacheDir: join(userData, "cache"),
+    resourceBackupsDir: join(userData, "resource-backups"),
+    copilotDir: join(userData, "copilot"),
+    copilotSetupFile: join(userData, "config", "copilot.json"),
+    historyFile: join(userData, "config", "history.json"),
+    schedulesFile: join(userData, "config", "schedules.json"),
+    toolsFile: join(userData, "config", "tools.json"),
+  };
+};
