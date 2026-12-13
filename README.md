@@ -74,7 +74,7 @@ pnpm package   # 本机便携包
 pnpm dist      # Linux x86_64 发布包 → dist/
 ```
 
-[Linux CI](.github/workflows/release.yml) 在提交到 `dev`、向 `dev` 提交 PR 和推送到 `master` 时检查、测试并上传两种 Linux 产物。只有推送到 `master` 或在该分支手动勾选发布才创建 GitHub Release。版本沿用最新 `v*` 标签递增 patch；要指定更高版本，修改 `package.json` 的 `version`。CI 不把版本号写回仓库。
+直接推送到 `dev` 不触发 [Linux CI](.github/workflows/release.yml)。向 `dev` 提交 PR、推送到 `master` 或手动运行时，CI 会检查、测试并上传两种 Linux 产物。只有推送到 `master` 或在该分支手动勾选发布才创建 GitHub Release。版本沿用最新 `v*` 标签递增 patch；要指定更高版本，修改 `package.json` 的 `version`。CI 不把版本号写回仓库。
 
 ## 致谢
 
