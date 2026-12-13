@@ -1,0 +1,26 @@
+{
+  "name": "Maax",
+  "id": "io.github.maax.native",
+  "version": "0.3.0",
+  "build": 1,
+  "icon": "../build/icon.png",
+  "appearance": "dark",
+  "theme": "theme.json",
+  "singleInstance": true,
+  "window": {
+    "title": "Maax",
+    "titleBar": { "style": "hidden", "height": 44 },
+    "defaultSize": { "width": 1440, "height": 840 },
+    "minSize": { "width": 1080, "height": 680 }
+  },
+  "capabilities": {
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "application": true,
+    "notifications": true
+  },
+  "dependencies": {
+    "maax-native": {
+      "path": "ext/maax-native"
+    }
+  }
+}

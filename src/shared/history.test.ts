@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { localDayKey, summarizeRuns } from "./history";
-import type { RunHistoryEntry } from "./schemas";
+import type { RunHistoryEntry } from "./types";
 
 const at = (day: number, hour: number): number => new Date(2026, 0, day, hour, 0, 0).getTime();
 

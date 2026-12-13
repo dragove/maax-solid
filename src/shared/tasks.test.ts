@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COPILOT_OPTIONS, type AppSettings, type CopilotItem, type TaskType } from "./schemas";
+import type { AppSettings, CopilotItem, CopilotOptions, TaskType } from "./types";
 import {
   TASK_DEFINITIONS,
   TASK_PALETTE_ORDER,
@@ -14,6 +14,16 @@ import {
   roguelikeModeOptions,
   withTaskParam,
 } from "./tasks";
+
+const DEFAULT_COPILOT_OPTIONS: CopilotOptions = {
+  formation: true,
+  addTrust: false,
+  ignoreRequirements: false,
+  useSanityPotion: false,
+  supportUnitUsage: 0,
+  loopTimes: 1,
+  formationIndex: 0,
+};
 
 const settings: AppSettings = {
   theme: "dark",

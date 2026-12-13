@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchRecruitment, recruitmentTagLabel } from "./recruitment";
-import type { RecruitmentOperator } from "./schemas";
+import type { RecruitmentOperator } from "./types";
 
 const operators: ReadonlyArray<RecruitmentOperator> = [
   { id: "a", name: "甲", nameEn: "Alpha", rarity: 3, tags: ["输出", "近战位", "近卫干员"] },

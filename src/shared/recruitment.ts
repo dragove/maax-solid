@@ -1,11 +1,11 @@
-import type { Locale, RecruitmentOperator } from "./schemas";
+import type { Locale, RecruitmentOperator } from "./types";
 
 /**
  * Recruitment tag translations. The core stores tags in Chinese and the game's
  * own tag ids are those names, so the canonical value stays Chinese and only
  * the display label is localized.
  */
-export const RECRUITMENT_TAG_EN: Readonly<Record<string, string>> = {
+const RECRUITMENT_TAG_EN: Readonly<Record<string, string>> = {
   位移: "Shift",
   元素: "Element",
   先锋干员: "Vanguard",
@@ -42,7 +42,7 @@ export const RECRUITMENT_TAG_EN: Readonly<Record<string, string>> = {
 export const recruitmentTagLabel = (tag: string, locale: Locale): string =>
   locale === "en-US" ? (RECRUITMENT_TAG_EN[tag] ?? tag) : tag;
 
-export interface RecruitmentMatch {
+interface RecruitmentMatch {
   /** Operators carrying every selected tag, best rarity first. */
   readonly candidates: ReadonlyArray<RecruitmentOperator>;
   /** Lowest rarity that can still appear; 0 when nothing matches. */

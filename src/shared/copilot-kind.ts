@@ -1,4 +1,4 @@
-import type { CopilotKind } from "./schemas";
+import type { CopilotKind } from "./types";
 
 /**
  * Copilot files share one JSON shape but not one MaaCore task. The stage id in

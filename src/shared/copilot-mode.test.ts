@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CopilotItem } from "./schemas";
+import type { CopilotItem } from "./types";
 import {
   copilotItemActive,
   copilotItemEntries,
@@ -13,8 +13,6 @@ import {
   isToughStage,
   mergeCopilotItems,
   normalizeCopilotItem,
-  selectCopilotMode,
-  unscheduleCopilotMode,
   withSingleMode,
 } from "./copilot-mode";
 
@@ -123,12 +121,6 @@ describe("batch row difficulties", () => {
     ).toEqual(["normal"]);
   });
 
-  it("unchecks one difficulty without losing the other", () => {
-    const retired = unscheduleCopilotMode(item({ modes: { normal: true, raid: true } }), "normal");
-    expect(retired.modes).toEqual({ normal: false, raid: true });
-    expect(unscheduleCopilotMode(item({ kind: "sss", stage: "lt_21_01" }), "normal").enabled).toBe(false);
-  });
-
   it("gives a retired single-run target one runnable difficulty", () => {
     expect(withSingleMode(item({ modes: { normal: false, raid: false } })).modes).toEqual({
       normal: true,
@@ -170,21 +162,6 @@ describe("merging downloaded assignments", () => {
   it("matches local files by path because they carry no PRTS id", () => {
     const local = item({ id: "l", copilotId: 0, filename: "/tmp/local.json" });
     expect(mergeCopilotItems([local], [{ ...local, id: "m" }])).toHaveLength(1);
-  });
-});
-
-describe("copilot mode selection", () => {
-  it("keeps only the requested difficulty", () => {
-    expect(selectCopilotMode([item({ modes: { normal: true, raid: true } })], "normal")[0]!.modes).toEqual({
-      normal: true,
-      raid: false,
-    });
-    expect(selectCopilotMode([item()], "raid")[0]!.modes).toEqual({ normal: false, raid: true });
-  });
-
-  it("never flips or drops SSS and paradox entries", () => {
-    const sss = item({ kind: "sss", stage: "lt_21_01", modes: undefined });
-    expect(selectCopilotMode([sss], "raid")).toEqual([sss]);
   });
 });
 
