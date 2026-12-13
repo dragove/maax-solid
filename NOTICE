@@ -36,29 +36,62 @@ MAA-Meow
   Source: https://github.com/Aliothmoon/MAA-Meow
   An Android client for MaaAssistantArknights.
 
-Electron
-  Copyright (C) Electron contributors, OpenJS Foundation
-  License: MIT
-
-SolidJS
-  Copyright (C) SolidJS contributors
-  License: MIT
-
-ArkType
-  Copyright (C) 2025 ArkType
-  License: MIT
-  Source: https://github.com/arktypeio/arktype
-  ArkType validates every contract that crosses the contextBridge
-  boundary between the main process and the renderer.
-
 Lucide
   Copyright (C) Lucide contributors
   License: ISC
 
-Koffi
-  Copyright (C) Niels Martignène
-  License: MIT
+Native Shell (NSH)
+  License: Apache-2.0
+  Source: https://github.com/longbridge/nsh
+
+Rust components
+  libloading (ISC); zip (MIT); tar, flate2, ureq, serde, serde_json,
+  anyhow, base64, regex-lite, sha1, sha2, tempfile, libc and uuid
+  (MIT OR Apache-2.0); chrono (MIT OR Apache-2.0); jiff and walkdir
+  (MIT or Unlicense); dunce (CC0-1.0 OR MIT-0 OR Apache-2.0).
+  Sources and resolved dependency trees: native/crates/*/Cargo.lock
+  and native/ext/maax-native/Cargo.lock.
 
 The full license texts for dependencies are distributed with their respective
 packages. A complete source offer for Maax is available from the project
 repository.
+
+AppImage Type 2 runtime (Linux AppImage only)
+  Source: https://github.com/AppImage/type2-runtime/tree/20251108
+
+MIT License
+
+Copyright (c) 2004-23 probonopd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The AppImage runtime executable contains statically linked code from
+the following third party libraries, which are licensed under
+the following terms:
+
+* musl libc, licensed under the terms of
+  https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
+* libfuse, licensed under the terms of
+  https://github.com/libfuse/libfuse/blob/master/LGPL2.txt
+* squashfuse, licensed under the terms of
+  https://github.com/vasi/squashfuse/blob/master/LICENSE
+* libzstd, licensed under the terms of
+  https://github.com/facebook/zstd/blob/dev/LICENSE
+* zlib, licensed under the terms of
+  https://zlib.net/zlib_license.html

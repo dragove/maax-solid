@@ -1,4 +1,4 @@
-import type { RunHistoryEntry, RunStats, RunTaskStat } from "./schemas";
+import type { RunHistoryEntry, RunStats, RunTaskStat } from "./types";
 
 /** Local calendar day key (not UTC): schedules and stats are local-time UX. */
 export function localDayKey(timestamp: number): string {

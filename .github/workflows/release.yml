@@ -1,137 +1,105 @@
-name: Release
+name: Linux
 
 on:
+  pull_request:
+    branches: [dev]
   push:
-    branches: [master]
+    branches: [dev, master]
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the build as a GitHub release
+        description: Publish the master build as a GitHub release
         type: boolean
         default: false
 
-# Release builds must not overlap: each run derives the next version from the
-# tags created by the previous one.
+# Resolve the next version only after the previous master release has finished.
 concurrency:
-  group: release-master
-  cancel-in-progress: false
+  group: linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
-    name: Linux AppImage and tar.zst
+    name: NSH · Linux x86_64
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # pnpm 版本由 package.json 的 packageManager 字段决定。
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libclang-dev squashfs-tools zstd
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
-      # Electron 与 electron-builder 的工具链下载量大，单独缓存，避免每次
-      # 重新下载 Electron 和 AppImage 工具集。
-      - name: Cache Electron and builder tools
-        uses: actions/cache@v6
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          path: |
-            ~/.cache/electron
-            ~/.cache/electron-builder
-          key: ${{ runner.os }}-electron-${{ hashFiles('pnpm-lock.yaml', 'electron-builder.yml') }}
-          restore-keys: |
-            ${{ runner.os }}-electron-
+          components: rustfmt, clippy
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: "0.9.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            native/crates/cores
+            native/crates/engine
+            native/crates/profile
+            native/ext/maax-native
+          # NSH generates the describe, headless test and release runner workspace.
+          cache-directories: native/target
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --prefer-offline
-
-      - name: Resolve release version
+      - run: pnpm install --frozen-lockfile
+      - name: Resolve and stamp release version
         id: release
         run: |
           version=$(node scripts/next-version.mjs)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Next release: v$version"
+          pnpm pkg set "version=$version"
 
-      - name: Stamp package version
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: pnpm pkg set "version=$VERSION"
-
-      - name: Check
-        run: pnpm check
-
-      - name: Build Linux packages
-        run: |
-          pnpm run build
-          pnpm exec electron-builder --linux AppImage --publish never
-          node scripts/archive-linux.mjs
-
-      - name: Show package sizes
-        run: ls -lh dist/*.AppImage dist/*.tar.zst
-
-      - name: Publish GitHub release
-        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          gh release create "v$VERSION" \
-            dist/*.AppImage dist/*.tar.zst \
-            --target "$GITHUB_SHA" \
-            --title "Maax $VERSION" \
-            --generate-notes
-
-  # The installer is built only on Windows: electron-builder's NSIS target
-  # needs the Windows toolchain, and cross-building it from Linux would pull in
-  # Wine. It runs after `linux` because that job owns the release version and
-  # creates the release this job uploads into.
-  windows:
-    name: Windows x64 installer
-    runs-on: windows-latest
-    needs: linux
-    timeout-minutes: 45
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - run: pnpm check
+      - run: pnpm test
+      - name: Build and verify AppImage and portable archive
+        run: pnpm dist
+      - uses: actions/upload-artifact@v7
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
+          name: Maax-linux-x86_64
+          path: |
+            dist/Maax-*.AppImage
+            dist/Maax-*.tar.zst
+          if-no-files-found: error
+          compression-level: 0
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --prefer-offline
-
-      - name: Stamp package version
-        run: pnpm pkg set "version=$env:VERSION"
-        env:
-          VERSION: ${{ needs.linux.outputs.version }}
-
-      - name: Build Windows installer
-        run: |
-          pnpm run build
-          pnpm exec electron-builder --win nsis --x64 --publish never
-          Get-ChildItem dist\*.exe | Format-Table Name, Length
-
-      - name: Upload installer to the GitHub release
-        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish)
-        run: Get-ChildItem dist\*.exe | ForEach-Object { gh release upload "v$env:VERSION" $_.FullName --clobber }
+  release:
+    needs: linux
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Maax-linux-x86_64
+          path: dist
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.linux.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/*.AppImage dist/*.tar.zst \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Maax $VERSION" --generate-notes

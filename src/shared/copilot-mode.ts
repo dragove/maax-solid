@@ -1,4 +1,4 @@
-import type { CopilotItem } from "./schemas";
+import type { CopilotItem, CopilotModeSelection } from "./types";
 
 /**
  * The one hard-mode switch MaaCore has for a normal-stage assignment.
@@ -8,12 +8,6 @@ import type { CopilotItem } from "./schemas";
  * `is_raid`, so both difficulties stay two entries that differ in that flag.
  */
 export type CopilotMode = "normal" | "raid";
-
-/** Which difficulties one batch row will attempt; both may be checked. */
-export interface CopilotModeSelection {
-  readonly normal: boolean;
-  readonly raid: boolean;
-}
 
 /**
  * The copilot site leaves `difficulty` unset on most main story uploads, so a
@@ -135,13 +129,6 @@ export const normalizeCopilotItem = (item: CopilotItem): CopilotItem => {
 export const readCopilotBatch = (value: unknown): ReadonlyArray<CopilotItem> =>
   Array.isArray(value) ? mergeCopilotItems([], value.filter(isCopilotItem)) : [];
 
-/** Fold an off-switch for one difficulty of a batch row. */
-export const unscheduleCopilotMode = (item: CopilotItem, mode: CopilotMode): CopilotItem => {
-  if ((item.kind ?? "normal") !== "normal") return { ...item, enabled: false };
-  const normalized = normalizeCopilotItem(item);
-  return { ...normalized, modes: { ...copilotItemModes(normalized), [mode]: false } };
-};
-
 /**
  * A single run is one MaaCore file with no batch list, so it also retires one
  * difficulty. Prefer the first checked box, then whatever the stage has; a row
@@ -166,7 +153,7 @@ export const withSingleMode = (item: CopilotItem): CopilotItem => {
  * Normal assignments produce one entry per checked difficulty; SSS and paradox
  * files are one entry each and never carry the raid bit.
  */
-export interface CopilotRunEntry {
+interface CopilotRunEntry {
   readonly item: CopilotItem;
   readonly mode: CopilotMode;
 }
@@ -219,21 +206,6 @@ export const mergeCopilotItems = (
   return rows;
 };
 
-/** Keep only the difficulty the user asked for when adding a search result. */
-export const selectCopilotMode = (items: ReadonlyArray<CopilotItem>, mode: CopilotMode): ReadonlyArray<CopilotItem> =>
-  items.map((raw) => {
-    const item = normalizeCopilotItem(raw);
-    if ((item.kind ?? "normal") !== "normal") return item;
-    const available = copilotStageModes(item.stage);
-    return {
-      ...item,
-      modes: {
-        normal: available.includes("normal") && mode === "normal",
-        raid: available.includes("raid") && mode === "raid",
-      },
-    };
-  });
-
 /** Saved task params are not schema-decoded; keep a batch to real entries. */
 export const isCopilotItem = (value: unknown): value is CopilotItem => {
   const item = value as Partial<CopilotItem> | null;
@@ -245,7 +217,7 @@ export const isCopilotItem = (value: unknown): value is CopilotItem => {
   return typeof item.isRaid === "boolean";
 };
 
-export type CopilotModeLabelKey = "copilot.normal" | "copilot.raid" | "copilot.tough" | "copilot.hazard";
+type CopilotModeLabelKey = "copilot.normal" | "copilot.raid" | "copilot.tough" | "copilot.hazard";
 
 /** Label the hard bit by the stage family the batch list is showing. */
 export const copilotModeLabelKey = (isRaid: boolean, stage: string): CopilotModeLabelKey => {

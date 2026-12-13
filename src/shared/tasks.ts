@@ -1,9 +1,9 @@
 import { copilotItemActive, copilotItemEntries, readCopilotBatch } from "./copilot-mode";
-import type { AppSettings, CopilotSetup, TaskConfig, TaskType } from "./schemas";
+import type { AppSettings, CopilotSetup, TaskConfig, TaskType } from "./types";
 
 /**
- * Declarative task catalogue shared by the renderer forms and the main process
- * builder. MaaCore does not publish a machine-readable schema for
+ * Task catalogue shared by the editor and the run builder.
+ * MaaCore does not publish a machine-readable schema for
  * `AsstAppendTask`, so this file owns the supported subset and its defaults.
  */
 export interface LocalizedText {
@@ -11,9 +11,9 @@ export interface LocalizedText {
   readonly en: string;
 }
 
-export type FieldKind = "switch" | "number" | "text" | "stage" | "select" | "multi-select" | "tags" | "file" | "opers";
+type FieldKind = "switch" | "number" | "text" | "stage" | "select" | "multi-select" | "tags" | "file" | "opers";
 
-export interface FieldOption {
+interface FieldOption {
   readonly value: string | number;
   readonly label: LocalizedText;
 }
@@ -44,7 +44,7 @@ export interface TaskField {
 export const fieldOptions = (field: TaskField, params: Record<string, unknown>): ReadonlyArray<FieldOption> =>
   typeof field.options === "function" ? field.options(params) : (field.options ?? []);
 
-export interface TaskDefinition {
+interface TaskDefinition {
   readonly type: TaskType;
   readonly name: LocalizedText;
   readonly description: LocalizedText;
@@ -78,7 +78,7 @@ const ROGUELIKE_THEME_OPTIONS: ReadonlyArray<FieldOption> = [
 ];
 
 /** Theme ids in core order; also whitelists the resource lookup in main. */
-export const ROGUELIKE_THEMES: ReadonlyArray<string> = ROGUELIKE_THEME_OPTIONS.map((option) => String(option.value));
+const ROGUELIKE_THEMES: ReadonlyArray<string> = ROGUELIKE_THEME_OPTIONS.map((option) => String(option.value));
 
 /** Highest in-game difficulty per theme; unused in monthly-squad and exploration modes. */
 const ROGUELIKE_MAX_DIFFICULTY: Readonly<Record<string, number>> = {
@@ -120,7 +120,7 @@ const ROGUELIKE_MODE_OPTIONS: ReadonlyArray<FieldOption> = [
   { value: 30003, label: { zh: "刷开局，命中后保留这一局", en: "Farm starting rewards, keep the run" } },
 ];
 
-export const roguelikeModeValues = (theme: string): ReadonlyArray<number> =>
+const roguelikeModeValues = (theme: string): ReadonlyArray<number> =>
   ROGUELIKE_MODE_VALUES[normalizeRoguelikeTheme(theme)] ?? [0];
 
 export const roguelikeModeOptions = (theme: string): ReadonlyArray<FieldOption> => {
@@ -129,7 +129,7 @@ export const roguelikeModeOptions = (theme: string): ReadonlyArray<FieldOption> 
 };
 
 /** Idempotent clamp shared by the param writer and the payload builder. */
-export const roguelikeModeFor = (theme: string, mode: number): number =>
+const roguelikeModeFor = (theme: string, mode: number): number =>
   roguelikeModeValues(theme).includes(mode) ? mode : 0;
 
 /**
@@ -147,7 +147,7 @@ export const roguelikeDifficultyOptions = (theme: string): ReadonlyArray<FieldOp
   ];
 };
 
-export const roguelikeDifficultyValue = (theme: string, difficulty: number): number =>
+const roguelikeDifficultyValue = (theme: string, difficulty: number): number =>
   roguelikeDifficultyOptions(theme).some((option) => Number(option.value) === difficulty) ? difficulty : -1;
 
 const ROGUELIKE_ROLE_OPTIONS: ReadonlyArray<ThemedOption> = [
@@ -168,7 +168,7 @@ const ROGUELIKE_ROLE_OPTIONS: ReadonlyArray<ThemedOption> = [
 ];
 
 /** A stored role the theme no longer offers stays selectable instead of silently showing another one. */
-export const roguelikeRoleOptions = (theme: string, current: unknown): ReadonlyArray<FieldOption> => {
+const roguelikeRoleOptions = (theme: string, current: unknown): ReadonlyArray<FieldOption> => {
   const normalized = normalizeRoguelikeTheme(theme);
   const options = ROGUELIKE_ROLE_OPTIONS.filter(
     (option) => option.themes === undefined || option.themes.includes(normalized),
@@ -192,7 +192,7 @@ const COLLECTIBLE_REWARDS: ReadonlyArray<ThemedOption> = [
   { value: "ticket", label: { zh: "票券", en: "Ticket" }, themes: ["JieGarden"] },
 ];
 
-export const collectibleRewardOptions = (theme: string): ReadonlyArray<FieldOption> => {
+const collectibleRewardOptions = (theme: string): ReadonlyArray<FieldOption> => {
   const normalized = normalizeRoguelikeTheme(theme);
   return COLLECTIBLE_REWARDS.filter((option) => option.themes === undefined || option.themes.includes(normalized)).map(
     (option) => ({ value: option.value, label: option.label }),
@@ -226,12 +226,12 @@ const BLACKFLOW_ANIMAL_OPTIONS: ReadonlyArray<FieldOption> = [
 ];
 
 /** Requirement slots; the core takes 0-2 animals and at most one feathered serpent. */
-export const blackflowAnimalOptions = (other: unknown): ReadonlyArray<FieldOption> => [
+const blackflowAnimalOptions = (other: unknown): ReadonlyArray<FieldOption> => [
   { value: "", label: { zh: "不要求", en: "No requirement" } },
   ...BLACKFLOW_ANIMAL_OPTIONS.filter((option) => option.value !== BLACKFLOW_SERPENT || other !== BLACKFLOW_SERPENT),
 ];
 
-export const hasBlackflowSerpent = (params: Record<string, unknown>): boolean =>
+const hasBlackflowSerpent = (params: Record<string, unknown>): boolean =>
   params.blackflow_animal_1 === BLACKFLOW_SERPENT || params.blackflow_animal_2 === BLACKFLOW_SERPENT;
 
 interface BlackflowReward {
@@ -275,17 +275,17 @@ const BLACKFLOW_REWARD_PRIORITY: ReadonlyArray<string> = [
 const readStringList = (value: unknown): ReadonlyArray<string> =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-export const blackflowRewardOptions = (serpent: boolean): ReadonlyArray<FieldOption> =>
+const blackflowRewardOptions = (serpent: boolean): ReadonlyArray<FieldOption> =>
   BLACKFLOW_REWARDS.filter((reward) => !reward.serpent || serpent).map((reward) => ({
     value: reward.id,
     label: reward.label,
   }));
 
-export const blackflowRewardPriorityOptions = (): ReadonlyArray<FieldOption> =>
+const blackflowRewardPriorityOptions = (): ReadonlyArray<FieldOption> =>
   BLACKFLOW_REWARDS.map((reward) => ({ value: reward.id, label: reward.label }));
 
 /** Bit positions match the core's `blackflow_start_rewards` mask. */
-export const blackflowRewardMask = (value: unknown, withSerpent: boolean): number => {
+const blackflowRewardMask = (value: unknown, withSerpent: boolean): number => {
   const picked = readStringList(value);
   return BLACKFLOW_REWARDS.reduce((mask, reward, index) => {
     if (reward.serpent && !withSerpent) return mask;
@@ -294,7 +294,7 @@ export const blackflowRewardMask = (value: unknown, withSerpent: boolean): numbe
 };
 
 /** First picked card wins, so the stored order is preserved; empty falls back to MAA's order. */
-export const blackflowRewardPriority = (value: unknown): ReadonlyArray<string> => {
+const blackflowRewardPriority = (value: unknown): ReadonlyArray<string> => {
   const known = new Set(BLACKFLOW_REWARDS.map((reward) => reward.id));
   const picked = [...new Set(readStringList(value).filter((id) => known.has(id)))];
   return picked.length > 0 ? picked : BLACKFLOW_REWARD_PRIORITY;
@@ -1371,7 +1371,7 @@ export const TASK_DEFINITIONS: Readonly<Record<TaskType, TaskDefinition>> = {
 };
 
 /** Default queue created for a new plan. */
-export const TASK_TYPE_ORDER: ReadonlyArray<TaskType> = [
+const TASK_TYPE_ORDER: ReadonlyArray<TaskType> = [
   "StartUp",
   "Fight",
   "Recruit",
@@ -1412,7 +1412,7 @@ export const TASK_PALETTE_ORDER: ReadonlyArray<TaskType> = [
  * Rows with neither difficulty checked are skipped, so a list made only of
  * skipped rows needs a local file just like an empty one.
  */
-export const hasCopilotList = (params: Record<string, unknown>): boolean =>
+const hasCopilotList = (params: Record<string, unknown>): boolean =>
   copilotItemEntries(readCopilotBatch(params.copilot_list)).length > 0;
 
 export function getTaskDefaults(type: TaskType): Record<string, unknown> {

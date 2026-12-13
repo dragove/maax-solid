@@ -1,4 +1,4 @@
-import type { DepotItem, DepotSnapshot, OperBoxEntry, OperBoxSnapshot } from "./schemas";
+import type { DepotItem, DepotSnapshot, OperBoxEntry, OperBoxSnapshot } from "./types";
 
 type JsonObject = Record<string, unknown>;
 
