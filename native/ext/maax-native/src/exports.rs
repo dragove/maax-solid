@@ -66,6 +66,24 @@ impl Exports {
         .await
     }
 
+    /// Save a WPF-compatible roster with a UTF-8 BOM, or return an empty path on cancellation.
+    pub async fn oper_box(extension: String, content: String) -> Result<String, String> {
+        let label = match extension.as_str() {
+            "json" => "JSON",
+            "md" => "Markdown",
+            "csv" => "CSV",
+            _ => return Err("Unknown roster format".into()),
+        };
+        let filter = FileFilter::new(label, [extension.as_str()]);
+        let dialog = SaveDialog::new()
+            .file_name(format!("Arknights_OperBox_Export.{extension}"))
+            .filter(filter.clone());
+        let Some(path) = pick_save_path(dialog).await? else {
+            return Ok(String::new());
+        };
+        run(move || save(&path, &filter, format!("\u{feff}{content}").as_bytes())).await
+    }
+
     /// Save the selected profile plan as portable JSON, or return an empty path on cancellation.
     pub async fn export_plan(plan_id: String) -> Result<String, String> {
         let root = crate::profile_dir()?;

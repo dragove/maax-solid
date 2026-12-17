@@ -1,6 +1,6 @@
 {
   "name": "maax",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Native Shell desktop client for MaaAssistantArknights",
   "license": "AGPL-3.0-or-later",

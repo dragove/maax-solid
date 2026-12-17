@@ -148,6 +148,10 @@ extern "C" fn AsstAppendTask(instance: &mut Instance, kind: Str, params: Str) ->
 extern "C" fn AsstStart(instance: &mut Instance) -> u8 {
     // Finish the daily plan, but leave a single assignment running until shutdown.
     if cfg!(desktop_test) && instance.tasks == 7 {
+        instance.emit(
+            20003,
+            cr#"{"what":"OperBoxInfo","details":{"done":true,"own_opers":[{"id":"char_test","name":"测试干员","rarity":4,"elite":2,"level":60}]}}"#,
+        );
         for id in 91..=97 {
             let details = std::ffi::CString::new(format!(r#"{{"taskid":{id}}}"#)).unwrap();
             for msg in [10001, 10002] {
