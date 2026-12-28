@@ -10,10 +10,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use maax_cores as cores;
 use maax_profile as profile;
-use nsh_core::{
-    file_dialog::{FileFilter, OpenDialog},
-    prelude::*,
-};
+use nsh_core::prelude::*;
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -138,12 +135,14 @@ impl Desktop {
 
     /// Reference a video without copying it into the profile.
     pub async fn pick_video() -> Result<String, String> {
-        let dialog = OpenDialog::files().filter(FileFilter::new(
+        let dialog = file_dialog().filter(FileFilter::new(
             "Video",
             ["mp4", "mkv", "avi", "mov", "flv", "webm"],
         ));
-        let path = pick_paths(dialog).await?.and_then(|mut files| files.pop());
-        path.unwrap_or_default()
+        dialog
+            .open_file()
+            .await?
+            .unwrap_or_default()
             .into_os_string()
             .into_string()
             .map_err(|_| "Invalid video path".into())
@@ -192,10 +191,9 @@ impl Desktop {
 
     /// Pick and copy an Electron profile into an empty profile.
     pub async fn import_profile() -> Result<String, String> {
-        let selected = pick_paths(OpenDialog::folders()).await?;
+        let selected = file_dialog().open_folder().await?;
         work(move |root| {
             let imported = selected
-                .and_then(|v| v.into_iter().next())
                 .map(|dir| sessions::while_disconnected(|| profile::import(root, &dir)))
                 .transpose()?;
             Ok(imported.is_some())
@@ -205,21 +203,14 @@ impl Desktop {
 
     /// Register a folder or extract a picked archive.
     pub async fn import_core(folder: bool) -> Result<String, String> {
-        let selected = pick_paths(if folder {
-            OpenDialog::folders()
+        let selected = if folder {
+            file_dialog().open_folder()
         } else {
-            OpenDialog::files()
-        })
+            file_dialog().open_file()
+        }
         .await?;
-        work(move |root| {
-            exclusive(|| {
-                selected
-                    .and_then(|v| v.into_iter().next())
-                    .map(|path| cores::import(root, &path))
-                    .transpose()
-            })
-        })
-        .await
+        work(move |root| exclusive(|| selected.map(|path| cores::import(root, &path)).transpose()))
+            .await
     }
 
     /// Query the official stable version.
@@ -250,9 +241,9 @@ impl Desktop {
     }
     /// Keep the installation ID when moving it to a user-selected parent.
     pub async fn relocate(id: String) -> Result<String, String> {
-        let selected = pick_paths(OpenDialog::folders()).await?;
+        let selected = file_dialog().open_folder().await?;
         work(move |root| {
-            if let Some(parent) = selected.and_then(|mut paths| paths.pop()) {
+            if let Some(parent) = selected {
                 exclusive(|| sessions::while_disconnected(|| cores::relocate(root, &id, &parent)))?;
             }
             Ok(())

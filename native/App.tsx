@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, effect, Image, mount, Notifications, signal, Text, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, Image, mount, Notifications, Text, View } from "nsh";
 import { Application, currentWindow, Tray, Window } from "nsh/desktop";
 import { Button as Press } from "nsh/base";
 import { Desktop } from "maax-native";
@@ -165,11 +165,10 @@ function App() {
     win.show();
     win.focus();
   };
-  const tray = signal(false);
+  const trayEnabled = computed(() => ready() && settings().closeToTray);
   effect(() => {
-    const enabled = ready() && settings().closeToTray;
     Tray.set(
-      enabled
+      trayEnabled()
         ? {
             icon: trayIcon,
             tooltip: "Maax",
@@ -182,10 +181,9 @@ function App() {
           }
         : null,
     );
-    tray.set(enabled);
   });
   async function close() {
-    if (!tray() || !(await Desktop.trayAvailable().catch(() => false))) {
+    if (!trayEnabled() || !(await Desktop.trayAvailable().catch(() => false))) {
       await quit();
       return;
     }

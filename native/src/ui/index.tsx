@@ -179,6 +179,7 @@ export function Field(p: {
         testID={p.label}
         accessibilityLabel={p.label}
         value={p.value}
+        autoCorrect={false}
         placeholder={p.placeholder}
         disabled={p.disabled}
         onChange={({ value }) => p.onChange(value)}
@@ -212,7 +213,7 @@ export function Select(p: {
         onChange={({ value }) => {
           if (value !== null) p.onChange(value);
         }}
-        popupClass={"max-h-80 bg-popover rounded-lg p-1 border border-border shadow-lg" + transition()}
+        popupClass={"w-0 max-h-80 bg-popover rounded-lg p-1 border border-border shadow-lg" + transition()}
         popupStartingClass="opacity-0 scale-95"
         popupEndingClass="opacity-0 scale-95"
         searchClass={control}

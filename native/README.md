@@ -5,7 +5,7 @@
 ## 环境
 
 - Node.js 26、pnpm 12，使用仓库锁定的版本。Node.js 只用于开发、测试和打包。
-- Rust stable（含 rustfmt、Clippy）；[NSH CLI](https://nsh.dev/docs/installation) 0.9.0，须与 [nsh-core](ext/maax-native/Cargo.toml) 同版本。
+- Rust stable（含 rustfmt、Clippy）；[NSH CLI](https://nsh.dev/docs/installation) 0.11.1，须与 [nsh-core](ext/maax-native/Cargo.toml) 同版本。
 - Linux：GTK 4.14+ 开发库、Clang、libclang、pkg-config。制作发行包还需要 bash、curl、GNU tar、zstd 和带 zstd 的 squashfs-tools。
 
 ## 从仓库根目录运行
