@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "=0.9.0"
+nsh-core = "=0.11.1"
 maax-cores = { path = "../../crates/cores" }
 maax-engine = { path = "../../crates/engine" }
 maax-profile = { path = "../../crates/profile" }

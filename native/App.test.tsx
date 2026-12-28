@@ -65,6 +65,17 @@ test("desktop: configure a device, edit the queue and revisit it", async () => {
   await app.press("text:输出");
   await app.waitFor("id:avatar-char_test");
   expect(app.texts()).toContain("Test operator");
+  await app.press("text:干员识别");
+  await app.waitFor("label:导出到");
+  await app.type("id:搜索干员", "missing");
+  await app.press("text:导出");
+  await app.waitFor("text:已复制到剪贴板");
+  expect(JSON.parse(app.clipboard() ?? "[]")).toEqual([
+    { id: "char_test", name: "测试干员", rarity: 4, elite: 2, level: 60, potential: 0, own: true },
+  ]);
+  await app.press("label:导出到");
+  await app.press("text:JSON");
+  await app.waitFor("text:JSON");
   await app.press("id:nav-settings");
   await app.press("id:theme-light");
   await app.press("id:locale-en");

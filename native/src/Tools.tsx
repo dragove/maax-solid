@@ -1,12 +1,14 @@
-import { computed, List, resource, Scroll, signal, Text, View } from "nsh";
-import { ToolFiles } from "maax-native";
+import { Clipboard, computed, List, resource, Scroll, signal, Text, View } from "nsh";
+import { Exports, ToolFiles } from "maax-native";
+import { formatOperBox } from "../../src/shared/tools";
+import { locale } from "./locale";
 import { matchRecruitment, recruitmentTagLabel } from "../../src/shared/recruitment";
-import type { RecruitmentOperator } from "../../src/shared/types";
+import type { OperBoxSnapshot, RecruitmentOperator } from "../../src/shared/types";
 import { createTask } from "../../src/shared/tasks";
 import { loadRecognition, recognition } from "./recognition";
 import { OperatorAvatar } from "./OperatorAvatar";
 import { busy, core, device, navigate, online, report, running, start, tr } from "./store";
-import { animate, Button, Card, Field, Heading } from "./ui";
+import { animate, Button, Card, Field, Heading, Select } from "./ui";
 
 type Tab = "Recruitment" | "OperBox" | "Depot";
 type Catalogue = { tags: string[]; operators: RecruitmentOperator[] };
@@ -151,7 +153,60 @@ function Calculator() {
   );
 }
 
+type ExportResult = { scan: OperBoxSnapshot; copied: boolean } | undefined;
+
+function OperBoxExport(props: { scan: OperBoxSnapshot; onExport: (result: ExportResult) => void }) {
+  const format = signal("clipboard");
+  const saving = signal(false);
+  async function save() {
+    const current = device();
+    const active = core();
+    const scan = props.scan;
+    if (!current || !active || !scan.entries.length || saving()) return;
+    const selected = format();
+    saving.set(true);
+    props.onExport(undefined);
+    try {
+      const catalogue = JSON.parse(await ToolFiles.roster(active.id, current.clientType));
+      const content = formatOperBox(scan.entries, catalogue, selected, locale());
+      if (selected === "clipboard") {
+        if ((await Clipboard.writeText(content)) === "failed") throw new Error(tr("复制失败", "Copy failed"));
+        props.onExport({ scan, copied: true });
+      } else if (await Exports.operBox(selected, content)) {
+        props.onExport({ scan, copied: false });
+      }
+    } catch (error) {
+      report(error);
+    } finally {
+      saving.set(false);
+    }
+  }
+  return (
+    <View class="flex-row items-end gap-2">
+      <View class="w-36">
+        <Select
+          label={tr("导出到", "Export to")}
+          value={format()}
+          disabled={saving()}
+          items={[
+            { title: tr("剪贴板", "Clipboard"), value: "clipboard" },
+            { title: "JSON", value: "json" },
+            { title: "Markdown", value: "md" },
+            { title: "CSV", value: "csv" },
+          ]}
+          onChange={(value) => {
+            format.set(value);
+            props.onExport(undefined);
+          }}
+        />
+      </View>
+      <Button label={tr("导出", "Export")} disabled={saving() || !core()} onPress={() => void save()} />
+    </View>
+  );
+}
+
 function Scan(props: { kind: "OperBox" | "Depot" }) {
+  const exported = signal<ExportResult>(undefined);
   const query = signal("");
   const needle = computed(() => query().trim().toLowerCase());
   const loaded = resource(() => loadRecognition());
@@ -218,6 +273,11 @@ function Scan(props: { kind: "OperBox" | "Depot" }) {
                 {last().done ? tr("扫描完成", "Scan complete") : tr("部分结果", "Partial results")}
               </Text>
               <Text class="text-xs font-mono text-muted-foreground">{new Date(last().updatedAt).toLocaleString()}</Text>
+              <If when={exported()?.scan === last()}>
+                <Text class="text-xs text-success">
+                  {exported()?.copied ? tr("已复制到剪贴板", "Copied to clipboard") : tr("已导出", "Exported")}
+                </Text>
+              </If>
             </View>
           )}
         </If>
@@ -229,11 +289,18 @@ function Scan(props: { kind: "OperBox" | "Depot" }) {
             </If>
           }
         >
-          <Field
-            label={operators() ? tr("搜索干员", "Search operators") : tr("搜索物品", "Search items")}
-            value={query()}
-            onChange={(v) => query.set(v)}
-          />
+          <View class="flex-row items-end gap-3">
+            <View class="flex-1 min-w-0">
+              <Field
+                label={operators() ? tr("搜索干员", "Search operators") : tr("搜索物品", "Search items")}
+                value={query()}
+                onChange={(v) => query.set(v)}
+              />
+            </View>
+            <If when={operators() ? snapshot()?.operbox : undefined}>
+              {(scan) => <OperBoxExport scan={scan()} onExport={(value) => exported.set(value)} />}
+            </If>
+          </View>
           <If when={operators()}>
             <List
               class="flex-1"

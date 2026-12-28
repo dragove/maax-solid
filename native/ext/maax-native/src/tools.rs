@@ -17,6 +17,12 @@ impl ToolFiles {
         crate::work(move |root| operators(&crate::active_core(root)?.resource_path, &theme)).await
     }
 
+    /// Client-specific roster for exports, including alternate forms and unowned operators.
+    pub async fn roster(core_id: String, client: String) -> Result<String, String> {
+        crate::work(move |root| roster(&crate::find_core(root, &core_id)?.resource_path, &client))
+            .await
+    }
+
     /// Read only the avatar for a displayed operator, not all catalogue images.
     pub async fn avatar(core_id: String, id: String) -> Result<String, String> {
         crate::work(move |root| {
@@ -53,6 +59,51 @@ impl ToolFiles {
 fn resource(dir: &Path, name: &str) -> anyhow::Result<Value> {
     let bytes = fs::read(dir.join(name)).with_context(|| format!("Reading {name}"))?;
     serde_json::from_slice(&bytes).with_context(|| format!("Invalid {name}"))
+}
+
+fn roster(dir: &Path, client: &str) -> anyhow::Result<Vec<Value>> {
+    let unavailable = match client {
+        "YoStarEN" => "name_en_unavailable",
+        "YoStarJP" => "name_jp_unavailable",
+        "YoStarKR" => "name_kr_unavailable",
+        "txwy" => "name_tw_unavailable",
+        _ => "",
+    };
+    let battle = resource(dir, "battle_data.json")?;
+    let mut rows = Vec::new();
+    for (id, entry) in battle["chars"]
+        .as_object()
+        .context("Missing battle catalogue")?
+    {
+        // MaaWpfGui DataHelper._virtualOperators: reserve and temporary recruits.
+        let number = id.split('_').nth(1).and_then(|n| n.parse::<u32>().ok());
+        if matches!(number, Some(504..=514 | 600..=618))
+            || entry[unavailable] == true
+            || !matches!(
+                entry["profession"].as_str(),
+                Some(
+                    "CASTER"
+                        | "MEDIC"
+                        | "PIONEER"
+                        | "SNIPER"
+                        | "SPECIAL"
+                        | "SUPPORT"
+                        | "TANK"
+                        | "WARRIOR"
+                )
+            )
+        {
+            continue;
+        }
+        if let Some(name) = entry["name"].as_str().filter(|n| !n.is_empty()) {
+            rows.push(
+                json!({"id": id, "name": name, "nameEn": entry["name_en"].as_str().unwrap_or(name),
+                    "rarity": entry["rarity"].as_u64().unwrap_or(0)}),
+            );
+        }
+    }
+    ensure!(!rows.is_empty(), "Empty operator roster");
+    Ok(rows)
 }
 
 fn operators(dir: &Path, theme: &str) -> anyhow::Result<Vec<Value>> {
@@ -259,6 +310,27 @@ fn save_snapshots(root: &Path, data: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_filters_client_and_virtual_operators_but_keeps_forms() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("battle_data.json"),
+            json!({"chars":{
+                "a":{"name":"A","profession":"CASTER"},
+                "b":{"name":"A","profession":"MEDIC","name_en_unavailable":true},
+                "char_504_rguard":{"name":"Reserve","profession":"WARRIOR"},
+                "token":{"name":"Token","profession":"TOKEN"}
+            }})
+            .to_string(),
+        )?;
+        assert_eq!(roster(dir.path(), "Official")?.len(), 2);
+        assert_eq!(
+            roster(dir.path(), "YoStarEN")?,
+            vec![json!({"id":"a","name":"A","nameEn":"A","rarity":0})]
+        );
+        Ok(())
+    }
 
     #[test]
     fn starting_operators_follow_theme_priority_then_rarity_and_game_order() -> anyhow::Result<()> {

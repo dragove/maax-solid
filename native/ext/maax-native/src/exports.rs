@@ -7,10 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use maax_profile::{Plan, Task};
-use nsh_core::{
-    file_dialog::{FileFilter, OpenDialog, SaveDialog},
-    prelude::*,
-};
+use nsh_core::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
@@ -31,10 +28,7 @@ impl Exports {
         let generated = maax_profile::export_timestamp();
         let stamp = generated[..19].replace(':', "-");
         if diagnostics {
-            let Some(parent) = pick_paths(OpenDialog::folders())
-                .await?
-                .and_then(|v| v.into_iter().next())
-            else {
+            let Some(parent) = file_dialog().open_folder().await? else {
                 return Ok(String::new());
             };
             let root = crate::profile_dir()?;
@@ -53,10 +47,10 @@ impl Exports {
             .await;
         }
         let filter = FileFilter::new("Log", ["log", "txt"]);
-        let dialog = SaveDialog::new()
+        let dialog = file_dialog()
             .file_name(format!("maax-logs-{stamp}.log"))
             .filter(filter.clone());
-        let Some(path) = pick_save_path(dialog).await? else {
+        let Some(path) = dialog.save_file().await? else {
             return Ok(String::new());
         };
         run(move || {
@@ -64,6 +58,24 @@ impl Exports {
             save(&path, &filter, text.as_bytes())
         })
         .await
+    }
+
+    /// Save a WPF-compatible roster with a UTF-8 BOM, or return an empty path on cancellation.
+    pub async fn oper_box(extension: String, content: String) -> Result<String, String> {
+        let label = match extension.as_str() {
+            "json" => "JSON",
+            "md" => "Markdown",
+            "csv" => "CSV",
+            _ => return Err("Unknown roster format".into()),
+        };
+        let filter = FileFilter::new(label, [extension.as_str()]);
+        let dialog = file_dialog()
+            .file_name(format!("Arknights_OperBox_Export.{extension}"))
+            .filter(filter.clone());
+        let Some(path) = dialog.save_file().await? else {
+            return Ok(String::new());
+        };
+        run(move || save(&path, &filter, format!("\u{feff}{content}").as_bytes())).await
     }
 
     /// Save the selected profile plan as portable JSON, or return an empty path on cancellation.
@@ -79,10 +91,10 @@ impl Exports {
         })
         .await?;
         let filter = FileFilter::new("JSON", ["json"]);
-        let dialog = SaveDialog::new()
+        let dialog = file_dialog()
             .file_name(plan_filename(&plan.name))
             .filter(filter.clone());
-        let Some(path) = pick_save_path(dialog).await? else {
+        let Some(path) = dialog.save_file().await? else {
             return Ok(String::new());
         };
         run(move || save(&path, &filter, &encode(&plan)?)).await
@@ -90,8 +102,8 @@ impl Exports {
 
     /// Pick and validate a portable plan. Returns JSON {name,tasks} or the JSON literal null.
     pub async fn import_plan() -> Result<String, String> {
-        let dialog = OpenDialog::files().filter(FileFilter::new("JSON", ["json"]));
-        let Some(path) = pick_paths(dialog).await?.and_then(|v| v.into_iter().next()) else {
+        let dialog = file_dialog().filter(FileFilter::new("JSON", ["json"]));
+        let Some(path) = dialog.open_file().await? else {
             return Ok("null".into());
         };
         run(move || decode(&path)).await

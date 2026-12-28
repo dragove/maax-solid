@@ -1,4 +1,4 @@
-import type { DepotItem, DepotSnapshot, OperBoxEntry, OperBoxSnapshot } from "./types";
+import type { DepotItem, DepotSnapshot, Locale, OperBoxEntry, OperBoxSnapshot } from "./types";
 
 type JsonObject = Record<string, unknown>;
 
@@ -15,6 +15,55 @@ const asInt = (value: unknown): number | undefined => {
   const number = asNumber(value);
   return number === undefined ? undefined : Math.max(0, Math.round(number));
 };
+
+/** WPF exports the client roster, not just the owned rows visible in search. */
+export function formatOperBox(
+  entries: readonly OperBoxEntry[],
+  catalogue: readonly Pick<OperBoxEntry, "id" | "name" | "nameEn" | "rarity">[],
+  format: string,
+  locale: Locale,
+): string {
+  const owned = new Map(entries.filter((entry) => entry.own).map((entry) => [entry.id, entry]));
+  const names = new Set(catalogue.filter(({ id }) => owned.has(id)).map(({ name }) => name));
+  const zh = locale === "zh-CN";
+  const rows = catalogue.flatMap(({ id, name, nameEn, rarity }) => {
+    const entry = owned.get(id);
+    // Only the recognized form of a promoted operator (e.g. Amiya) is shown.
+    if (!entry && names.has(name)) return [];
+    return [
+      {
+        id,
+        name: zh ? name : nameEn || name,
+        elite: entry?.elite ?? 0,
+        level: entry?.level ?? 0,
+        own: !!entry,
+        potential: entry?.potential ?? 0,
+        rarity: entry?.rarity ?? rarity,
+      },
+    ];
+  });
+  if (format === "json" || format === "clipboard") return JSON.stringify(rows, null, 2);
+
+  const headers = zh
+    ? ["干员", "ID", "星级", "精英化等级", "等级", "是否拥有", "潜能"]
+    : ["Operator", "ID", "Rarity", "Elite", "Level", "Owned", "Potential"];
+  const table = [
+    headers,
+    ...rows.map(({ name, id, rarity, elite, level, own, potential }) =>
+      [name, id, rarity, elite, level, zh ? (own ? "是" : "否") : own ? "Yes" : "No", potential].map(String),
+    ),
+  ];
+  if (format === "md") {
+    table.splice(
+      1,
+      0,
+      headers.map(() => ":--"),
+    );
+    return table.map((row) => "| " + row.join(" | ") + " |").join("\r\n");
+  }
+  const quote = (cell: string) => (/[,"\r\n]/.test(cell) ? '"' + cell.replaceAll('"', '""') + '"' : cell);
+  return table.map((row) => row.map(quote).join(",")).join("\r\n");
+}
 
 export interface DepotItemIndex {
   [itemId: string]: { readonly name?: string; readonly classifyType?: string };

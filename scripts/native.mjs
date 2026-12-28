@@ -43,7 +43,7 @@ function seedTestProfile(root) {
   writeFileSync(join(resourcePath, "recruitment.json"), JSON.stringify({ operators: [operator] }));
   writeFileSync(
     join(resourcePath, "battle_data.json"),
-    JSON.stringify({ chars: { char_test: { ...operator, name_en: "Test operator" } } }),
+    JSON.stringify({ chars: { char_test: { ...operator, profession: "CASTER", name_en: "Test operator" } } }),
   );
   const avatars = join(resourcePath, "template/avatar");
   mkdirSync(avatars, { recursive: true });

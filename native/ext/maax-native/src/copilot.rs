@@ -9,10 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use nsh_core::{
-    file_dialog::{FileFilter, OpenDialog},
-    prelude::*,
-};
+use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -55,10 +52,10 @@ impl CopilotFiles {
 
     /// Imports only files selected in the system dialog. Never treat their contents as links.
     pub async fn pick() -> Result<String, String> {
-        let dialog = OpenDialog::files()
-            .multiple(true)
-            .filter(FileFilter::new("JSON", ["json"]));
-        let paths = pick_paths(dialog).await?.unwrap_or_default();
+        let paths = file_dialog()
+            .filter(FileFilter::new("JSON", ["json"]))
+            .open_files()
+            .await?;
         in_profile(move |dir| {
             ensure!(paths.len() <= 100, "Select at most 100 assignments");
             let mut files = Vec::new();
