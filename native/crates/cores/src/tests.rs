@@ -5,6 +5,19 @@ use tempfile::tempdir;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 #[test]
+fn digests_keep_the_on_disk_format_across_chunks() -> Result<()> {
+    assert_eq!(hex(&[0, 1, 15, 16, 255]), "00010f10ff");
+    let dir = tempdir()?;
+    let file = dir.path().join("archive");
+    fs::write(&file, vec![b'a'; 1_000_000])?;
+    assert_eq!(
+        file_sha256(&file)?,
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+    Ok(())
+}
+
+#[test]
 fn existing_asset_trees_keep_their_absolute_paths() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();

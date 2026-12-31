@@ -5,7 +5,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, de::DeserializeOwned};
-use sha2::{Digest, Sha256};
 use std::{
     env::consts::{ARCH, OS},
     fs::{self, File},
@@ -163,10 +162,8 @@ fn stage(
     let archive = staging.join("download");
     fetch(&asset.browser_download_url, &archive, Some(asset.size))?;
     if let Some(digest) = &asset.digest {
-        let mut hash = Sha256::new();
-        io::copy(&mut File::open(&archive)?, &mut hash)?;
         ensure!(
-            format!("sha256:{:x}", hash.finalize()) == *digest,
+            format!("sha256:{}", crate::file_sha256(&archive)?) == *digest,
             "MaaCore digest mismatch"
         );
     }
