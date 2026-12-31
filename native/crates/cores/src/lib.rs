@@ -15,9 +15,11 @@ use paths::{directory, regular, safe_path};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
+use sha2::Sha256;
 use std::{
     collections::HashSet,
     fs::{self, File},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -33,6 +35,31 @@ const LIBRARY: &str = if cfg!(windows) {
 } else {
     "libMaaCore.so"
 };
+
+// Core IDs, backup paths and release digests all use zero-padded lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
+fn file_sha256(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hex(&hash.finalize())),
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 /// A registry row. Derived paths, status and resource stamp are refreshed from disk.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,7 +219,7 @@ impl Registry {
             .find(|c| c.root == root)
             .cloned()
             .unwrap_or_else(|| Core {
-                id: format!("local:{}", &format!("{hash:x}")[..10]),
+                id: format!("local:{}", hex(&hash[..5])),
                 label: label.into(),
                 version: release
                     .map(String::from)

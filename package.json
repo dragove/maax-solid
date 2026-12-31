@@ -1,6 +1,6 @@
 {
   "name": "maax",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Native Shell desktop client for MaaAssistantArknights",
   "license": "AGPL-3.0-or-later",
@@ -25,18 +25,18 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "lucide": "1.89.0",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
-    "oxlint-tsgolint": "7.0.2009",
+    "lucide": "1.98.0",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
     "semver": "7.8.6",
-    "tsrs": "7.1.0-rc.3",
+    "tsrs": "7.1.1",
     "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=26.0.0 <27",
     "pnpm": ">=12.0.0 <13"
   },
-  "packageManager": "pnpm@12.29.0",
+  "packageManager": "pnpm@12.31.0",
   "productName": "Maax"
 }

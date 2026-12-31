@@ -80,7 +80,7 @@ fn backups(profile: &Path, core: &Core) -> Result<PathBuf> {
     // Electron ids include ':' and cannot be directory names on Windows.
     directory(
         &crate::asset_path(profile, "resource-backups")?
-            .join(format!("{:x}", Sha256::digest(&core.id))),
+            .join(crate::hex(&Sha256::digest(&core.id))),
     )
 }
 
@@ -262,9 +262,7 @@ fn digest(path: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     ensure!(path.is_file(), "Not a regular file: {}", path.display());
-    let mut hash = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut hash)?;
-    Ok(Some(format!("{:x}", hash.finalize())))
+    Ok(Some(crate::file_sha256(path)?))
 }
 
 fn discard(backup: &Path, manifest: &Manifest, marker: &str) -> Result<()> {
